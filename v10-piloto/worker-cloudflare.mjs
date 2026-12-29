@@ -21,7 +21,7 @@ async function authorized(request,secret){
   const cookie=(request.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(COOKIE+"="));
   return !!cookie&&equal(cookie.slice(COOKIE.length+1),await sessionToken(secret));
 }
-const entrance = '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SIGEP — Acesso</title><style>body{font:16px system-ui;margin:12vh auto;padding:24px;max-width:560px;color:#163049}h1{font-size:24px}</style><h1>SIGEP — 5º BPM</h1><p id="msg">Utilize o link de acesso fornecido pelo responsável.</p><script>(async()=>{const token=location.hash.slice(1);history.replaceState(null,"",location.pathname);if(!/^[a-f0-9]{64}$/.test(token))return;const msg=document.getElementById("msg");msg.textContent="Abrindo SIGEP…";try{const r=await fetch("/acesso",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token}),cache:"no-store"});if(!r.ok)throw Error();location.replace("/");}catch{msg.textContent="Link inválido ou indisponível. Solicite o link atualizado ao responsável.";}})();</script></html>';
+const entrance = '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SIGEP — Acesso</title><style>body{font:16px system-ui;margin:12vh auto;padding:24px;max-width:560px;color:#163049}h1{font-size:24px}</style><h1>SIGEP — 5º BPM</h1><p id="msg">Utilize o link de acesso fornecido pelo responsável.</p><script>(async()=>{const token=location.hash.slice(1).trim();const msg=document.getElementById("msg");if(!/^[a-f0-9]{64}$/.test(token)){if(location.search.includes("entrada=1"))msg.textContent="Não foi possível manter a sessão. Confira se os cookies estão habilitados e abra o link completo novamente.";return;}history.replaceState(null,"",location.pathname);msg.textContent="Abrindo SIGEP…";try{const r=await fetch("/acesso",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token}),credentials:"same-origin",cache:"no-store"});if(!r.ok)throw Error();location.replace("/?entrada=1");}catch{msg.textContent="Link inválido ou indisponível. Solicite o link atualizado ao responsável.";}})();</script></html>';
 export function validBody(x){
   const counts={lerNuvem:0,salvarNuvem:2,encerrarNuvem:5};
   return !!x && typeof x==="object" && Object.hasOwn(counts,x.method) && Array.isArray(x.args) && x.args.length===counts[x.method];
@@ -60,8 +60,8 @@ export default {
         return new Response(null,{status:204,headers:{...headers,"Set-Cookie":COOKIE+"="+session+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=604800"}});
       }catch{return reply("Acesso recusado.",403);}
     }
-    if(!await authorized(request,accessSecret)){
-      if(url.pathname==="/"&&request.method==="GET")return new Response(entrance,{status:200,headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'"}});
+    if((url.pathname==="/entrar"&&request.method==="GET")||!await authorized(request,accessSecret)){
+      if((url.pathname==="/"||url.pathname==="/entrar")&&request.method==="GET")return new Response(entrance,{status:200,headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'"}});
       return json({ok:false,error:"Abra o link de acesso do SIGEP."},403);
     }
     if(url.pathname==="/teste"&&request.method==="GET"){
