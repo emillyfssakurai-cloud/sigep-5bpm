@@ -29,7 +29,7 @@ export function makeServer({endpoint,secret,origin,html,fetcher=fetch}){
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
     const reply=(code,x)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(x));};
-    if(req.url==='/'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(html);return;}
+    if((req.url||'').split('?')[0]==='/'&&req.method==='GET'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(html);return;}
     if(req.url!=='/api/sigep')return reply(404,{ok:false,error:'Não encontrado'});
     if(req.headers.origin!==origin)return reply(403,{ok:false,error:'Origem não autorizada'});
     res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');
