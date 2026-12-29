@@ -208,7 +208,7 @@ function clienteNuvemSIGEP_() {
     refreshLocalStatus();
     if(storageProblem||conflict){cloudIndicator.textContent='Falha no salvamento local';cloudIndicator.style.color='#ffd4c9';}
     else if(!navigator.onLine){cloudIndicator.textContent='Sem internet — salvo localmente';cloudIndicator.style.color='#ffe0a0';}
-    else if(ready&&!busy&&!closing&&!blocked){try{const changed=key(pack())!==synced;cloudIndicator.textContent=changed?'Aguardando sincronização':'Sincronizado';cloudIndicator.style.color=changed?'#c5d7e6':'#c7edcc';}catch(_){}}
+    else if(ready&&!busy&&!closing&&!blocked){try{const changed=key({state:s,drafts,history})!==synced;cloudIndicator.textContent=changed?'Aguardando sincronização':'Sincronizado';cloudIndicator.style.color=changed?'#c5d7e6':'#c7edcc';}catch(_){}}
   };
   window.addEventListener('offline',()=>refreshSaveStatus());
   function lock(on){$('app').inert=on;$('nav').inert=on;$('cloudRestore').disabled=on;}
