@@ -229,7 +229,7 @@ function clienteNuvemSIGEP_() {
     if(localStorage.getItem(STORAGE_KEY)!==raw)throw Error('Não foi possível confirmar a gravação local.');
     lastRaw=raw;localBase=sigepCopy_(n);adoptLocalSnapshot(n);tab=destino;
     storedTime=n.savedAt||'';dirty=false;auto=true;conflict=false;storageProblem='';
-    notifyLocal();renderPreservingFocus();
+    notifyLocal();if(destino==='Histórico'&&$('histResults'))refreshSaveStatus();else renderPreservingFocus();
   }
   function blockRemote(remote,why){ready=false;blocked=true;remoteCandidate=remote;$('cloudRestore').hidden=!remote.snapshot;status(why+' Nenhum registro foi sobrescrito. A recuperação preservará uma cópia local automaticamente antes da substituição.','err');}
   async function boot(){
@@ -238,6 +238,7 @@ function clienteNuvemSIGEP_() {
       if(conflict)throw Error('O armazenamento local não está disponível ou há conflito entre abas.');
       const hadLocal=Boolean(lastRaw),local=pack(),meta=get(META);pendingClose=get(PENDING);
       const remote=await rpc('lerNuvem');
+      if(Number.isSafeInteger(remote?.historyRevision))lastHistoryRevision=remote.historyRevision;
       if(!remote||remote.schema!==2||!Number.isSafeInteger(remote.revision))throw Error('Servidor mensal ainda não implantado. Preserve os dados locais.');
       let archived=null;
       if(pendingClose&&remote.snapshot){
@@ -299,10 +300,13 @@ function clienteNuvemSIGEP_() {
       const m=sigepMerge_(sent,now,confirmed);
       if(m.epochConflict){protectLocalVersions(now,confirmed);return blockRemote(remote,'O turno mudou durante a sincronização. Preserve as alterações do turno anterior.');}
       if(m.conflicts.length)protectLocalVersions(now,confirmed);
-      const historyChanged=!sigepEqual_(now.history,confirmed.history)||now.serviceId!==confirmed.serviceId;
+      const revisionChanged=Number.isSafeInteger(remote.historyRevision)&&lastHistoryRevision!==null&&remote.historyRevision!==lastHistoryRevision;
+      if(Number.isSafeInteger(remote.historyRevision))lastHistoryRevision=remote.historyRevision;
+      const historyChanged=revisionChanged||!sigepEqual_(now.history,confirmed.history)||now.serviceId!==confirmed.serviceId;
       if(historyChanged)recentCache=null;
       if(!sigepEqual_(sigepContent_(now),sigepContent_(m.snapshot)))apply(m.snapshot);
       mark(confirmed,remote.revision);if(changed)rememberSync(null);
+      if(historyChanged&&tab==='Histórico'&&historyRefreshHook)await historyRefreshHook();
       const pending=!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud));
       status(pending?'Novas alterações aguardando sincronização.':'Sincronizado com o Drive do BPM.',pending?'wait':'ok');
     }catch(e){ready=false;status('Não sincronizado: '+e.message+' — dados mantidos localmente.','err');}
@@ -417,7 +421,7 @@ function clienteNuvemSIGEP_() {
 
   // Últimos sete: lista pronta no Drive e reaproveitada na memória desta página.
   // Registros completos e buscas anteriores continuam sob demanda.
-  let recentCache=null,histGeneration=0;
+  let recentCache=null,histGeneration=0,lastHistoryRevision=null;
   historyPanel=function(){
     return panel('Histórico de serviços encerrados',
       '<p>Os últimos sete serviços encerrados aparecem automaticamente. Selecione o mês e o ano para ver todos os serviços do período. Para procurar uma pessoa em qualquer mês, digite o nome e clique em Buscar.</p>'+
@@ -430,7 +434,7 @@ function clienteNuvemSIGEP_() {
   const renderAntesHistorico=render;
   render=function(){
     renderAntesHistorico();
-    const generation=++histGeneration;
+    const generation=++histGeneration;historyRefreshHook=null;
     if(tab==='Histórico')iniciarHistorico(generation).catch(e=>{
       if(generation===histGeneration&&$('histStatus'))$('histStatus').textContent='Não foi possível consultar: '+e.message;
     });
@@ -441,7 +445,7 @@ function clienteNuvemSIGEP_() {
     const live=()=>generation===histGeneration&&tab==='Histórico'&&$('histResults')===result;
     form.addEventListener('input',e=>e.stopPropagation());
     form.addEventListener('change',e=>e.stopPropagation());
-    let request=0,mode='recent',loaded=recentCache;
+    let request=0,mode='recent',loaded=recentCache,currentSearch=null,trashOffset=0;
     function mostrar(rows,trash=false){
       result.replaceChildren();
       if(!rows.length)return;
@@ -513,9 +517,9 @@ function clienteNuvemSIGEP_() {
       }catch(e){if(live())statusEl.textContent='Operação não confirmada: '+e.message;else alert(e.message)}
       finally{button.disabled=false;}
     }
-    async function showTrash(offset){
+    async function showTrash(offset,quiet=false){
       if(!live())return;
-      mode='trash';const seq=++request;heading.textContent='Lixeira de serviços cancelados';statusEl.textContent='Consultando lixeira...';result.replaceChildren();
+      mode='trash';trashOffset=offset;const seq=++request;heading.textContent='Lixeira de serviços cancelados';if(!quiet){statusEl.textContent='Consultando lixeira...';result.replaceChildren();}
       try{
         const data=await rpc('listarLixeira',offset);if(!live()||seq!==request)return;
         statusEl.textContent=data.total+' serviço(s) na lixeira. Nenhum foi excluído definitivamente.';
@@ -543,11 +547,11 @@ function clienteNuvemSIGEP_() {
       mostrar(data.rows);
       statusEl.textContent=data.rows.length?data.rows.length+' serviço(s) recente(s).'+(atualizando?' Atualizando…':''):'Nenhum serviço encerrado.';
     }
-    async function pesquisar(month,term,offset){
+    async function pesquisar(month,term,offset,quiet=false){
       if(!live())return;
       if(!month&&!term){$('histClear').click();return;}
-      mode='search';
-      const seq=++request;heading.textContent='Resultado da busca no histórico';statusEl.textContent='Buscando no Google Drive...';result.replaceChildren();
+      mode='search';currentSearch={month,term,offset};
+      const seq=++request;heading.textContent='Resultado da busca no histórico';if(!quiet){statusEl.textContent='Buscando no Google Drive...';result.replaceChildren();}
       try{
         const data=await rpc('buscarHistorico',month,term,offset);
         if(!live()||seq!==request)return;
@@ -560,6 +564,12 @@ function clienteNuvemSIGEP_() {
         if(data.total>25)result.append(controls);
       }catch(e){if(live()&&seq===request)statusEl.textContent='Falha na consulta: '+e.message;}
     }
+    historyRefreshHook=async()=>{
+      if(!live())return;
+      if(mode==='trash')return showTrash(trashOffset,true);
+      if(mode==='search'&&currentSearch)return pesquisar(currentSearch.month,currentSearch.term,currentSearch.offset,true);
+      const seq=++request;try{const data=await rpc('listarRecentes');if(live()&&seq===request&&mode==='recent'){loaded=recentCache=data;preencherMeses(data);mostrarRecentes(data);}}catch(e){if(live()&&seq===request)statusEl.textContent='Última lista preservada. Falha ao atualizar: '+e.message;}
+    };
     form.onsubmit=e=>{e.preventDefault();e.stopPropagation();pesquisar(select.value,query.value.trim(),0);};
     $('histClear').onclick=()=>{++request;mode='recent';select.value='';query.value='';if(loaded)mostrarRecentes(loaded);else{heading.textContent='Últimos 7 serviços encerrados';result.replaceChildren();statusEl.textContent='Consultando histórico...';}};
     if(loaded){preencherMeses(loaded);mostrarRecentes(loaded,true);}else{select.disabled=true;submit.disabled=true;}
