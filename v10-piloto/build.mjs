@@ -13,15 +13,15 @@ if(gateway&&(!/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?$/i.test(gateway)))throw Error(
 const occurrences=(html.match(/connect-src 'none'/g)||[]).length;
 if(occurrences!==2)throw Error('Políticas de conexão inesperadas');
 html=html.replaceAll("connect-src 'none'","connect-src "+(gateway||"'self'"))
- .replace("STORAGE_KEY='sigep-5bpm-rascunho-v1'","STORAGE_KEY='sigep-v10-piloto-rascunho-v1'")
+ .replace("STORAGE_KEY='sigep-5bpm-rascunho-v1'","STORAGE_KEY='sigep-v11-oficial-rascunho-__SIGEP_PROFILE__'")
  .replace('Verifique e registre as pendências antes de encerrar.','Para cada item em aberto, atualize o registro de origem ou informe a providência ao substituto.')
- .replace('O serviço será guardado no histórico deste navegador.','O serviço será guardado na nuvem de teste após confirmação.')
- .replace('guardando uma cópia no histórico local.','guardando o histórico e o Word no Drive de teste.')
- .replace('Os serviços ficam neste navegador e perfil. Limpar os dados do site ou trocar de navegador pode remover o acesso ao histórico. Mantenha os documentos exportados no local institucional.','Os serviços sincronizados do piloto ficam na pasta de teste.')
+ .replace('O serviço será guardado no histórico deste navegador.','O serviço será guardado na nuvem institucional após confirmação.')
+ .replace('guardando uma cópia no histórico local.','guardando o histórico e o Word no Drive institucional.')
+ .replace('Os serviços ficam neste navegador e perfil. Limpar os dados do site ou trocar de navegador pode remover o acesso ao histórico. Mantenha os documentos exportados no local institucional.','Os serviços encerrados ficam no histórico institucional. Use apenas dispositivo autorizado.')
  .replace('Nenhum serviço encerrado neste navegador.','Nenhum serviço encerrado no histórico carregado.')
- .replace('Versão 9.2 · Salvamento automático local','Versão 10.1 experimental · SOMENTE DADOS FICTÍCIOS');
+ .replace('Versão 9.2 · Salvamento automático local','Versão 11.0 · Uso institucional autorizado');
 const client=readFileSync(join(dir,'client.js'),'utf8');
-if(!html.includes("STORAGE_KEY='sigep-v10-piloto-rascunho-v1'")||!html.endsWith('</body></html>')||/<\/script/i.test(client))throw Error('Modelo ou cliente inesperado');
+if(!html.includes("STORAGE_KEY='sigep-v11-oficial-rascunho-__SIGEP_PROFILE__'")||!html.endsWith('</body></html>')||/<\/script/i.test(client))throw Error('Modelo ou cliente inesperado');
 html=html.replace('</body></html>',()=>'<script>const SIGEP_GATEWAY='+JSON.stringify(gateway)+';\n'+client+'</'+'script></body></html>');
 mkdirSync(join(dir,'dist'),{recursive:true});writeFileSync(join(dir,'dist','index.html'),html);
-console.log('Interface do piloto gerada em v10-piloto/dist/index.html');
+console.log('Interface oficial gerada em v10-piloto/dist/index.html');
