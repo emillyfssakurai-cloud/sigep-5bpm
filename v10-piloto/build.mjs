@@ -1,0 +1,27 @@
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {dirname,join} from 'node:path';
+const dir=dirname(fileURLToPath(import.meta.url));
+const bytes=execFileSync('git',['show','c430f30a3079562f1070f59bce676d3f1f771c28:index.html'],{cwd:dir,maxBuffer:8*1024*1024});
+const sha=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+if(sha!=='761f76edbafe0926b9fa7aca50998236536a8717')throw Error('Modelo original não confirmado');
+let html=bytes.toString('utf8');
+const gateway=process.env.SIGEP_GATEWAY_ORIGIN||'';
+if(gateway&&(!/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?$/i.test(gateway)))throw Error('Informe apenas a origem HTTPS do gateway');
+const occurrences=(html.match(/connect-src 'none'/g)||[]).length;
+if(occurrences!==2)throw Error('Políticas de conexão inesperadas');
+html=html.replaceAll("connect-src 'none'","connect-src "+(gateway||"'self'"))
+ .replace("STORAGE_KEY='sigep-5bpm-rascunho-v1'","STORAGE_KEY='sigep-v10-piloto-rascunho-v1'")
+ .replace('Verifique e registre as pendências antes de encerrar.','Para cada item em aberto, atualize o registro de origem ou informe a providência ao substituto.')
+ .replace('O serviço será guardado no histórico deste navegador.','O serviço será guardado na nuvem de teste após confirmação.')
+ .replace('guardando uma cópia no histórico local.','guardando o histórico e o Word no Drive de teste.')
+ .replace('Os serviços ficam neste navegador e perfil. Limpar os dados do site ou trocar de navegador pode remover o acesso ao histórico. Mantenha os documentos exportados no local institucional.','Os serviços sincronizados do piloto ficam na pasta de teste.')
+ .replace('Nenhum serviço encerrado neste navegador.','Nenhum serviço encerrado no histórico carregado.')
+ .replace('Versão 9.2 · Salvamento automático local','Versão 10.0 experimental · SOMENTE DADOS FICTÍCIOS');
+const client=readFileSync(join(dir,'client.js'),'utf8');
+if(!html.includes("STORAGE_KEY='sigep-v10-piloto-rascunho-v1'")||!html.endsWith('</body></html>')||/<\/script/i.test(client))throw Error('Modelo ou cliente inesperado');
+html=html.replace('</body></html>',()=>'<script>const SIGEP_GATEWAY='+JSON.stringify(gateway)+';\n'+client+'</'+'script></body></html>');
+mkdirSync(join(dir,'dist'),{recursive:true});writeFileSync(join(dir,'dist','index.html'),html);
+console.log('Interface do piloto gerada em v10-piloto/dist/index.html');
