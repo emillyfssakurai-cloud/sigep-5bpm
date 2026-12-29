@@ -4,19 +4,21 @@ function testarArquivoMensal(source){
   const cp=x=>JSON.parse(JSON.stringify(x)),assert=(c,m)=>{if(!c)throw Error(m)},report=[];
   const iter=a=>{let i=0;return {hasNext:()=>i<a.length,next:()=>a[i++]}};
   let seq=0,locked=false,failIndex=false;
-  const folders=new Map(),triggers=[];
+  const folders=new Map(),triggers=[],cacheMap=new Map();
+  let cacheHit=0,cacheFail=false,cacheClock=0,indexReads=0;
+  const cache={get:k=>{if(cacheFail)throw Error('Cache indisponível');const e=cacheMap.get(k);if(e&&e.until>cacheClock){cacheHit++;return e.raw}return null},put:(k,raw,ttl)=>{if(cacheFail)throw Error('Cache indisponível');assert(ttl===120,'TTL');cacheMap.set(k,{raw,until:cacheClock+ttl});}};
   function blob(data,mime,name){const bytes=typeof data==='string'?Array.from(data,ch=>ch.charCodeAt(0)):Array.from(data);return {getBytes:()=>bytes.slice(),getDataAsString:()=>bytes.map(n=>String.fromCharCode(n)).join(''),setName:n=>blob(bytes,mime,n),getName:()=>name,mime};}
   function folder(name,parent=null){
     const fs=[],ds=[],id='folder'+(++seq);
     const o={getName:()=>name,getId:()=>id,getUrl:()=>id,getParents:()=>iter(parent?[parent]:[]),getFoldersByName:n=>iter(ds.filter(x=>x.getName()===n)),getFolders:()=>iter(ds),getFilesByName:n=>iter(fs.filter(x=>x.getName()===n)),getFiles:()=>iter(fs),createFolder:n=>{const d=folder(n,o);ds.push(d);return d},createFile:(n,d,m)=>{
       if(failIndex&&n==='indice.json')throw Error('FALHA INJETADA');
       let b=typeof n==='string'?blob(d,m,n):n;const fid='file'+(++seq);
-      const f={getName:()=>b.getName(),getId:()=>fid,getBlob:()=>b,setContent:s=>{if(failIndex&&b.getName()==='indice.json')throw Error('FALHA INJETADA');b=blob(s,b.mime,b.getName());return f},getLastUpdated:()=>new Date()};fs.push(f);return f;
+      const f={getName:()=>b.getName(),getId:()=>fid,getBlob:()=>{if(b.getName()==='indice.json')indexReads++;return b},setContent:s=>{if(failIndex&&b.getName()==='indice.json')throw Error('FALHA INJETADA');b=blob(s,b.mime,b.getName());return f},getLastUpdated:()=>new Date()};fs.push(f);return f;
     }};folders.set(id,o);return o;
   }
-  const root=folder('TESTE SIGEP 10'),props=new Map([['SIGEP_TEST_FOLDER_ID',root.getId()],['SIGEP_OWNER_EMAIL','teste@example.invalid']]);
-  const env={PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v)})},Session:{getEffectiveUser:()=>({getEmail:()=>'teste@example.invalid'}),getActiveUser:()=>({getEmail:()=>'teste@example.invalid'})},DriveApp:{getFolderById:id=>folders.get(id)},LockService:{getScriptLock:()=>({waitLock:()=>{if(locked)throw Error('lock ocupado');locked=true},releaseLock:()=>{locked=false}})},Utilities:{newBlob:blob,base64Decode:s=>s.split(',').map(Number),base64Encode:x=>JSON.stringify(x),computeDigest:(_a,b)=>b,DigestAlgorithm:{SHA_256:'simulado'},formatDate:()=>'2026-12-29'},ScriptApp:{getProjectTriggers:()=>triggers},console:{log:()=>{}}};
-  const api=new Function(...Object.keys(env),source+'\nreturn {configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_};')(...Object.values(env));
+  const root=folder('SIGEP – 5º BPM'),props=new Map([['SIGEP_OFFICIAL_ROOT_ID',root.getId()],['SIGEP_OWNER_EMAIL','teste@example.invalid']]);
+  const env={CacheService:{getScriptCache:()=>cache},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v)})},Session:{getEffectiveUser:()=>({getEmail:()=>'teste@example.invalid'}),getActiveUser:()=>({getEmail:()=>'teste@example.invalid'})},DriveApp:{getFolderById:id=>folders.get(id)},LockService:{getScriptLock:()=>({waitLock:()=>{if(locked)throw Error('lock ocupado');locked=true},releaseLock:()=>{locked=false}})},Utilities:{newBlob:blob,base64Decode:s=>s.split(',').map(Number),base64Encode:x=>JSON.stringify(x),computeDigest:(_a,b)=>b,DigestAlgorithm:{SHA_256:'simulado'},formatDate:()=>'2026-12-29',getUuid:()=>String(++seq)},ScriptApp:{getProjectTriggers:()=>triggers},console:{log:()=>{}}};
+  const api=new Function(...Object.keys(env),source+'\nreturn {configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_,limparCacheHistoricoSIGEP,consultarCacheHistorico_};')(...Object.values(env));
   api.configurarSIGEP();const p=api.pastas_();
   const state=(date,num,resp='Militar Fictício')=>({ini:date,fim:date,num:String(num),turno:'1',resp,respGrad:'Sd PM',respMat:'000'+num,people:[],docs:[],rot:[],observacao:'FICTÍCIO'});
   const entry=(date,num,resp)=>({id:'teste-id-'+num,closedAt:date+'T21:00:00Z',state:state(date,num,resp)});
@@ -83,6 +85,48 @@ function testarArquivoMensal(source){
     api.salvarNuvem_(s,n.revision);let failed=false;
     try{api.salvarNuvem_(s,n.revision)}catch(e){failed=/CONFLITO/.test(e.message)}
     assert(failed,'sobrescrita');
+  });
+  run('Cache reaproveita índice mensal, sem reler seu arquivo',()=>{
+    api.limparCacheHistoricoSIGEP();
+    const first=api.buscarHistorico_('2026-11','joao',0);
+    const h=cacheHit,reads=indexReads;
+    const second=api.buscarHistorico_('2026-11','joao',0);
+    assert(JSON.stringify(first)===JSON.stringify(second),'resultado divergente');
+    assert(cacheHit>h&&indexReads-reads===1,'cache não evitou releitura do índice consultado'); // 1 leitura para recuperação do último encerramento de janeiro
+    api.listarMeses_();const hits=cacheHit;
+    api.listarMeses_();assert(cacheHit>hits,'lista de meses não reutilizada');
+  });
+  run('Novo encerramento invalida lista de meses e índices',()=>{
+    const before=api.listarMeses_();assert(!before.includes('2027-02'),'mês preexistente');
+    const e=entry('2027-02-01',36),n=api.lerNuvem_();
+    api.encerrarNuvem_(snap(state('2027-02-01',37),[e]),n.revision,e.id,'TESTE-36.docx','80,75,3,4,1');
+    assert(api.listarMeses_().includes('2027-02'),'lista desatualizada');
+    const first=api.buscarHistorico_('2027-02','',0);assert(first.total===1,'índice inicial incorreto');
+    const f=entry('2027-02-02',37),fresh=api.lerNuvem_();
+    api.encerrarNuvem_(snap(state('2027-02-02',38),[f]),fresh.revision,f.id,'TESTE-37.docx','80,75,3,4,1');
+    assert(api.buscarHistorico_('2027-02','',0).total===2,'cache desatualizado após encerramento');
+  });
+  run('Falha de cache não impede consulta ou novo encerramento',()=>{
+    cacheFail=true;
+    try{
+      assert(api.buscarHistorico_('2026-11','joao',0).total===1,'consulta não recuperada');
+      const e=entry('2027-02-03',38),n=api.lerNuvem_();
+      api.encerrarNuvem_(snap(state('2027-02-03',39),[e]),n.revision,e.id,'TESTE-38.docx','80,75,3,4,1');
+      assert(api.buscarHistorico_('2027-02','',0).total===3,'consulta não recuperada');
+    }finally{cacheFail=false}
+    assert(api.buscarHistorico_('2027-02','',0).total===3,'cache antigo reutilizado após falha');
+  });
+  run('Cache expirado ou corrompido consulta o Drive',()=>{
+    api.buscarHistorico_('2026-11','',0);
+    const h=cacheHit;cacheClock+=121;
+    assert(api.buscarHistorico_('2026-11','',0).total===1&&cacheHit===h,'expiração ignorada');
+    for(const e of cacheMap.values())if(e.until>cacheClock)e.raw='inválido';
+    assert(api.buscarHistorico_('2026-11','joao',0).total===1,'cache inválido não recuperado');
+  });
+  run('Resumos grandes não são guardados no cache',()=>{
+    const size=cacheMap.size;
+    const result=api.consultarCacheHistorico_(p[1],'oversize',()=>['x'.repeat(21000)],Array.isArray);
+    assert(result[0].length===21000&&cacheMap.size===size,'cache excedeu limite');
   });
   return report;
 }
