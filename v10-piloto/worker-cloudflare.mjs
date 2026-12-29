@@ -1,5 +1,4 @@
-// SIGEP 11: candidato oficial. Nega acesso sem identidade autorizada.
-import {verificarAccess} from './access-oficial.mjs';
+// SIGEP 11: piloto público sem senha, independente de IP; somente dados fictícios.
 const ORIGIN = "https://sigep-5bpm.bpmcoxim.workers.dev";
 const encoder = new TextEncoder();
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,"0")).join("");
@@ -11,9 +10,9 @@ export function validBody(x){
   return !!x && typeof x==="object" && Object.hasOwn(counts,x.method) && Array.isArray(x.args) && x.args.length===counts[x.method];
 }
 async function google(env,body){
-  const endpoint=env.SIGEP_OFFICIAL_SCRIPT_URL,secret=env.SIGEP_OFFICIAL_GATEWAY_SECRET;
+  const endpoint=env.SIGEP_SCRIPT_URL,secret=env.SIGEP_GATEWAY_SECRET;
   if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(endpoint||"")||!/^[a-f0-9]{64}$/.test(secret||""))throw Error("Configuração inválida");
-  const ts=Date.now(),nonce=hex(crypto.getRandomValues(new Uint8Array(16))),payload=JSON.stringify({...body,mode:"oficial"});
+  const ts=Date.now(),nonce=hex(crypto.getRandomValues(new Uint8Array(16))),payload=JSON.stringify(body);
   if(payload.length>20000000)throw Error("Dados grandes demais");
   const key=await crypto.subtle.importKey("raw",encoder.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
   const sig=hex(new Uint8Array(await crypto.subtle.sign("HMAC",key,encoder.encode(ts+"."+nonce+"."+payload))));
@@ -25,33 +24,25 @@ async function google(env,body){
   }
   if(!r.ok)throw Error("Google indisponível");
   const data=await r.json();
-  if(data.mode!=="oficial"||data.ok!==true)return {ok:false,error:data.mode==="oficial"&&typeof data.error==="string"?data.error:"Resposta oficial não confirmada."};
-  return {ok:true,mode:"oficial",result:data.result};
+  if(data.mode!=="piloto"||data.ok!==true)return {ok:false,error:data.mode==="piloto"&&typeof data.error==="string"?data.error:"Resposta do piloto não confirmada."};
+  return {ok:true,mode:"piloto",result:data.result};
 }
 export default {
   async fetch(request,env){
     const url=new URL(request.url);
     if(url.origin!==ORIGIN)return reply("Endereço não autorizado.",403);
-    if(env.SIGEP_OFFICIAL_ENABLED!=="SIM")return reply("SIGEP oficial ainda não ativado.",503);
-    let identity;
-    try{identity=await verificarAccess(request,env);}catch{return reply("Acesso institucional não autorizado.",403);}
-    // Todos os caminhos, inclusive API e ativos, passaram pela autorização acima.
+    // Piloto público: somente dados fictícios; não utilizar para registros operacionais.
+    // Links antigos encaminham para a página inicial sem a chave.
     if(url.pathname==="/entrar"&&request.method==="GET")return new Response(null,{status:303,headers:{...headers,Location:ORIGIN+"/#","Set-Cookie":"__Host-sigep_session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"}});
     if(url.pathname==="/teste"&&request.method==="GET"){
-      try{const result=await google(env,{method:"lerNuvem",args:[]});return result.ok?reply("SIGEP 11.0 - Conexão oficial com Google Drive confirmada!"):reply("Conexão não confirmada.",502);}
+      try{const result=await google(env,{method:"lerNuvem",args:[]});return result.ok?reply("SIGEP 11.0 - Conexão com Google Drive confirmada!"):reply("Conexão não confirmada.",502);}
       catch{return reply("Falha na conexão com Google Drive.",502);}
     }
     if(url.pathname==="/"&&request.method==="GET"){
       if(!env.ASSETS)return reply("Interface ainda não implantada.",503);
-      const asset=await env.ASSETS.fetch(new Request(ORIGIN+"/",{method:"GET"}));
+      const asset=await env.ASSETS.fetch(new Request(ORIGIN+"/",request));
       const h=new Headers(asset.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);
-      if(!asset.ok)return reply("Interface indisponível.",503);
-      const html=await asset.text();
-      const marker="__SIGEP_PROFILE__";
-      if(html.split(marker).length!==2)return reply("Interface oficial incompatível.",503);
-      const profile=hex(new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(identity.sub+"\u0000"+identity.email))));
-      h.delete("Content-Length");h.delete("Content-Encoding");h.delete("ETag");
-      return new Response(html.replace(marker,profile),{status:200,headers:h});
+      return new Response(asset.body,{status:asset.status,headers:h});
     }
     if(url.pathname!=="/api/sigep")return reply("Não encontrado.",404);
     if(request.method!=="POST"||request.headers.get("Origin")!==ORIGIN||!/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type")||""))return json({ok:false,error:"Requisição não permitida."},403);
