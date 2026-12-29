@@ -39,3 +39,5 @@ test('troca da chave invalida sessão anterior',async()=>{
   assert.equal((await worker.fetch(req('/api/sigep',{headers:{Cookie:cookie}}),{...env,SIGEP_ACCESS_TOKEN:'b'.repeat(64)})).status,403);
 });
 test('pré-visualização não autorizada',async()=>{assert.equal((await worker.fetch(new Request('https://preview.example.test/'),env)).status,403);});
+
+test('rota dedicada processa o link e navega para a interface',async()=>{const cookie=await session();const r=await worker.fetch(req('/entrar',{headers:{Cookie:cookie}}),env);assert.match(await r.text(),/entrada=1/);const home=await worker.fetch(req('/?entrada=1',{headers:{Cookie:cookie}}),env);assert.equal(await home.text(),'interface de teste');});
