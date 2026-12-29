@@ -270,21 +270,23 @@ function clienteNuvemSIGEP_() {
       const remote=await rpc('lerNuvem');
       const arquivado=await rpc('lerHistorico',entry.state.ini.slice(0,7),entry.id);
       if(!remote.snapshot||!arquivado||JSON.stringify(arquivado.state)!==JSON.stringify(entry.state))throw Error('O encerramento ainda não foi confirmado.');
+      recentCache=null;
       apply(remote.snapshot);mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;
       status('Serviço encerrado. Histórico e Word confirmados no Drive do BPM.','ok');$('feedback').textContent='Serviço arquivado. Formulário disponível para o próximo turno.';
     }catch(e){ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
     finally{closing=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}}
   }
 
-  // Histórico sob demanda; nunca mistura os resultados pesquisados com o rascunho sincronizado.
-  let histMonth='',histQuery='',histOffset=0,histGeneration=0;
+  // Últimos sete: lista pronta no Drive e reaproveitada na memória desta página.
+  // Registros completos e buscas anteriores continuam sob demanda.
+  let recentCache=null,histGeneration=0;
   historyPanel=function(){
     return panel('Histórico de serviços encerrados',
-      '<p>Selecione o mês e pesquise pelo número da parte, data, nome ou matrícula do responsável.</p>'+
-      '<form id="histForm" class="fields"><label>Mês de referência<select id="histMonth" aria-label="Mês de referência"></select></label>'+
+      '<p>Os últimos sete serviços encerrados aparecem automaticamente. Para consultar os anteriores, selecione o mês e faça uma busca.</p>'+
+      '<form id="histForm" class="fields"><label>Mês de referência<select id="histMonth" aria-label="Mês de referência"><option value="">Selecione o mês</option></select></label>'+
       '<label>Buscar no histórico<input type="search" id="histQuery" maxlength="150" autocomplete="off" placeholder="Ex.: 001/2026, nome ou data"></label>'+
-      '<div class="actions"><button type="submit">Buscar</button><button type="button" class="secondary" id="histClear">Limpar</button></div></form>'+
-      '<p id="histStatus" role="status" aria-live="polite">Consultando histórico...</p><div id="histResults"></div>'+
+      '<div class="actions"><button type="submit" id="histSubmit">Buscar</button><button type="button" class="secondary" id="histClear">Limpar</button></div></form>'+
+      '<h3 id="histHeading">Últimos 7 serviços encerrados</h3><p id="histStatus" role="status" aria-live="polite">Consultando histórico...</p><div id="histResults"></div>'+
       '<div class="actions"><button type="button" onclick="go(\'Serviço\')">Preencher próximo serviço</button></div>');
   };
   const renderAntesHistorico=render;
@@ -296,65 +298,82 @@ function clienteNuvemSIGEP_() {
     });
   };
   async function iniciarHistorico(generation){
-    const select=$('histMonth'),query=$('histQuery'),form=$('histForm'),statusEl=$('histStatus'),result=$('histResults');
-    if(!select||!query||!form||!result)return;
+    const select=$('histMonth'),query=$('histQuery'),form=$('histForm'),statusEl=$('histStatus'),result=$('histResults'),heading=$('histHeading'),submit=$('histSubmit');
+    if(!select||!query||!form||!result||!heading||!submit)return;
     const live=()=>generation===histGeneration&&tab==='Histórico'&&$('histResults')===result;
-    query.value=histQuery;
-    // Os filtros não são campos de serviço e não acionam o salvamento do rascunho.
     form.addEventListener('input',e=>e.stopPropagation());
     form.addEventListener('change',e=>e.stopPropagation());
-    let request=0;
-    async function pesquisar(offset){
-      if(!live()||!histMonth)return;
-      const seq=++request;statusEl.textContent='Buscando...';result.replaceChildren();
+    let request=0,mode='recent',loaded=recentCache;
+    function mostrar(rows){
+      result.replaceChildren();
+      if(!rows.length)return;
+      const scroll=document.createElement('div');scroll.className='scroll';
+      const table=document.createElement('table'),head=document.createElement('thead'),tr=document.createElement('tr');
+      for(const title of ['Parte / turno','Período','Responsável','Encerramento','Documentos']){
+        const th=document.createElement('th');th.textContent=title;tr.append(th);
+      }
+      head.append(tr);table.append(head);
+      const body=document.createElement('tbody');
+      for(const row of rows){
+        const line=document.createElement('tr');
+        const values=[partNumber(row)+' · '+shiftLabel(row),dateBR(row.ini)+' a '+dateBR(row.fim),militaryIdentity(row.respGrad,row.resp,row.respMat),new Date(row.closedAt).toLocaleString('pt-BR')];
+        for(const value of values){const td=document.createElement('td');td.textContent=value;line.append(td);}
+        const cell=document.createElement('td'),actions=document.createElement('div');actions.className='actions';
+        for(const [label,action] of [['Baixar Word',exportWord],['Consultar / PDF',preview]]){
+          const b=document.createElement('button');b.type='button';b.textContent=label;
+          b.onclick=async()=>{
+            b.disabled=true;
+            try{const e=await rpc('lerHistorico',row.ini.slice(0,7),row.id);if(!e)throw Error('Registro não localizado.');if(live())action(copy(e.state));}
+            catch(e){if(live())statusEl.textContent='Não foi possível abrir o registro: '+e.message;}
+            finally{b.disabled=false;}
+          };actions.append(b);
+        }cell.append(actions);line.append(cell);body.append(line);
+      }
+      table.append(body);scroll.append(table);result.append(scroll);
+    }
+    function preencherMeses(data){
+      const current=select.value;
+      select.replaceChildren();
+      const empty=document.createElement('option');empty.value='';empty.textContent='Selecione o mês';select.append(empty);
+      const nomes=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+      for(const month of data.months){const op=document.createElement('option');op.value=month;op.textContent=nomes[Number(month.slice(5))-1]+' / '+month.slice(0,4);select.append(op);}
+      select.value=data.months.includes(current)?current:'';
+      select.disabled=!data.months.length;submit.disabled=!data.months.length;
+    }
+    function mostrarRecentes(data,atualizando=false){
+      heading.textContent='Últimos 7 serviços encerrados';
+      mostrar(data.rows);
+      statusEl.textContent=data.rows.length?data.rows.length+' serviço(s) recente(s).'+(atualizando?' Atualizando…':''):'Nenhum serviço encerrado.';
+    }
+    async function pesquisar(month,term,offset){
+      if(!live())return;
+      if(!month){statusEl.textContent='Selecione o mês de referência para pesquisar no histórico.';return;}
+      mode='search';
+      const seq=++request;heading.textContent='Resultado da busca no histórico';statusEl.textContent='Buscando no Google Drive...';result.replaceChildren();
       try{
-        const data=await rpc('buscarHistorico',histMonth,histQuery,offset);
+        const data=await rpc('buscarHistorico',month,term,offset);
         if(!live()||seq!==request)return;
-        histOffset=offset;
         statusEl.textContent=data.total+' serviço(s) encontrado(s).'+(data.total?' Exibindo '+(offset+1)+'–'+(offset+data.rows.length)+'.':'');
-        if(data.rows.length){
-          const scroll=document.createElement('div');scroll.className='scroll';
-          const table=document.createElement('table'),head=document.createElement('thead'),tr=document.createElement('tr');
-          for(const title of ['Parte / turno','Período','Responsável','Encerramento','Documentos']){
-            const th=document.createElement('th');th.textContent=title;tr.append(th);
-          }
-          head.append(tr);table.append(head);
-          const body=document.createElement('tbody'),month=histMonth;
-          for(const row of data.rows){
-            const line=document.createElement('tr');
-            const values=[partNumber(row)+' · '+shiftLabel(row),dateBR(row.ini)+' a '+dateBR(row.fim),militaryIdentity(row.respGrad,row.resp,row.respMat),new Date(row.closedAt).toLocaleString('pt-BR')];
-            for(const value of values){const td=document.createElement('td');td.textContent=value;line.append(td);}
-            const cell=document.createElement('td'),actions=document.createElement('div');actions.className='actions';
-            for(const [label,action] of [['Baixar Word',exportWord],['Consultar / PDF',preview]]){
-              const b=document.createElement('button');b.type='button';b.textContent=label;
-              b.onclick=async()=>{
-                b.disabled=true;
-                try{const e=await rpc('lerHistorico',month,row.id);if(!e)throw Error('Registro não localizado.');if(live())action(copy(e.state));}
-                catch(e){if(live())statusEl.textContent='Não foi possível abrir o registro: '+e.message;}
-                finally{b.disabled=false;}
-              };actions.append(b);
-            }cell.append(actions);line.append(cell);body.append(line);
-          }
-          table.append(body);scroll.append(table);result.append(scroll);
-        }
+        mostrar(data.rows);
         const controls=document.createElement('div');controls.className='actions';
         for(const [label,next,disabled] of [['Anterior',Math.max(0,offset-25),offset===0],['Próxima',offset+25,offset+25>=data.total]]){
-          const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.disabled=disabled;b.onclick=()=>pesquisar(next);controls.append(b);
+          const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.disabled=disabled;b.onclick=()=>pesquisar(month,term,next);controls.append(b);
         }
         if(data.total>25)result.append(controls);
       }catch(e){if(live()&&seq===request)statusEl.textContent='Falha na consulta: '+e.message;}
     }
-    form.onsubmit=e=>{e.preventDefault();e.stopPropagation();histMonth=select.value;histQuery=query.value.trim();pesquisar(0);};
-    select.onchange=()=>{histMonth=select.value;histQuery=query.value.trim();pesquisar(0);};
-    $('histClear').onclick=()=>{query.value='';histQuery='';pesquisar(0);};
-    const months=await rpc('listarMeses');
-    if(!live())return;
-    if(!months.length){statusEl.textContent='Nenhum serviço encerrado.';select.disabled=true;return;}
-    const nomes=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
-    for(const month of months){const op=document.createElement('option');op.value=month;op.textContent=nomes[Number(month.slice(5))-1]+' / '+month.slice(0,4);select.append(op);}
-    if(!months.includes(histMonth)){histMonth=months[0];histOffset=0;}
-    select.value=histMonth;
-    await pesquisar(histOffset);
+    form.onsubmit=e=>{e.preventDefault();e.stopPropagation();pesquisar(select.value,query.value.trim(),0);};
+    $('histClear').onclick=()=>{++request;mode='recent';select.value='';query.value='';if(loaded)mostrarRecentes(loaded);else{heading.textContent='Últimos 7 serviços encerrados';result.replaceChildren();statusEl.textContent='Consultando histórico...';}};
+    if(loaded){preencherMeses(loaded);mostrarRecentes(loaded,true);}else{select.disabled=true;submit.disabled=true;}
+    try{
+      const data=await rpc('listarRecentes');
+      if(!live())return;
+      if(!data||data.version!==1||!Array.isArray(data.rows)||data.rows.length>7||!Array.isArray(data.months))throw Error('Índice rápido incompatível.');
+      loaded=recentCache=data;preencherMeses(data);
+      if(mode==='recent')mostrarRecentes(data);
+    }catch(e){
+      if(live()&&mode==='recent')statusEl.textContent=loaded?'Exibindo última lista recebida. Não foi possível atualizar: '+e.message:'Não foi possível consultar: '+e.message;
+    }
   }
 
   newShift=closeCloud;
