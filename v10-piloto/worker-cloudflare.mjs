@@ -1,13 +1,27 @@
-// SIGEP 10: piloto restrito à rede de teste; nunca usar dados reais.
+// SIGEP 10: piloto com link compartilhado, independente de IP; somente dados fictícios.
 const ORIGIN = "https://sigep-5bpm.bpmcoxim.workers.dev";
 const encoder = new TextEncoder();
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,"0")).join("");
 const headers = {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","X-Robots-Tag":"noindex, nofollow"};
 const reply = (body,status=200,type="text/plain; charset=utf-8") => new Response(body,{status,headers:{...headers,"Content-Type":type}});
 const json = (x,status=200) => reply(JSON.stringify(x),status,"application/json; charset=utf-8");
-export function allowed(ip,configured){
-  return typeof ip==="string" && ip.length>0 && String(configured||"").split(",").map(s=>s.trim()).filter(Boolean).includes(ip);
+const COOKIE="__Host-sigep_session";
+const validToken=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
+function equal(a,b){
+  if(!validToken(a)||!validToken(b))return false;
+  let diff=0;for(let i=0;i<64;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);
+  return diff===0;
 }
+async function sessionToken(secret){
+  const k=await crypto.subtle.importKey("raw",encoder.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  return hex(new Uint8Array(await crypto.subtle.sign("HMAC",k,encoder.encode("SIGEP-10-shared-session-v1"))));
+}
+async function authorized(request,secret){
+  if(!validToken(secret))return false;
+  const cookie=(request.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(COOKIE+"="));
+  return !!cookie&&equal(cookie.slice(COOKIE.length+1),await sessionToken(secret));
+}
+const entrance = '<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SIGEP — Acesso</title><style>body{font:16px system-ui;margin:12vh auto;padding:24px;max-width:560px;color:#163049}h1{font-size:24px}</style><h1>SIGEP — 5º BPM</h1><p id="msg">Utilize o link de acesso fornecido pelo responsável.</p><script>(async()=>{const token=location.hash.slice(1);history.replaceState(null,"",location.pathname);if(!/^[a-f0-9]{64}$/.test(token))return;const msg=document.getElementById("msg");msg.textContent="Abrindo SIGEP…";try{const r=await fetch("/acesso",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token}),cache:"no-store"});if(!r.ok)throw Error();location.replace("/");}catch{msg.textContent="Link inválido ou indisponível. Solicite o link atualizado ao responsável.";}})();</script></html>';
 export function validBody(x){
   const counts={lerNuvem:0,salvarNuvem:2,encerrarNuvem:5};
   return !!x && typeof x==="object" && Object.hasOwn(counts,x.method) && Array.isArray(x.args) && x.args.length===counts[x.method];
@@ -34,11 +48,22 @@ export default {
   async fetch(request,env){
     const url=new URL(request.url);
     if(url.origin!==ORIGIN)return reply("Endereço não autorizado.",403);
-    const ip=request.headers.get("CF-Connecting-IP");
-    if(url.pathname==="/meu-ip"&&request.method==="GET")return reply(ip||"Endereço indisponível.");
-    // A lista é exigida para TODAS as operações com dados e para a interface.
-    // O Origin sozinho nunca é usado como autorização.
-    if(!allowed(ip,env.SIGEP_ALLOWED_IPS))return reply("SIGEP 10 - piloto restrito. Rede ainda não autorizada. Consulte /meu-ip e configure SIGEP_ALLOWED_IPS.",403);
+    const accessSecret=env.SIGEP_ACCESS_TOKEN;
+    if(!validToken(accessSecret))return reply("SIGEP: acesso ainda não configurado.",503);
+    if(url.pathname==="/acesso"){
+      if(request.method!=="POST"||request.headers.get("Origin")!==ORIGIN||!/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type")||""))return reply("Acesso recusado.",403);
+      try{
+        const raw=await request.text();if(raw.length>256)return reply("Acesso recusado.",403);
+        const body=JSON.parse(raw);
+        if(!equal(body.token,accessSecret))return reply("Link inválido.",403);
+        const session=await sessionToken(accessSecret);
+        return new Response(null,{status:204,headers:{...headers,"Set-Cookie":COOKIE+"="+session+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=604800"}});
+      }catch{return reply("Acesso recusado.",403);}
+    }
+    if(!await authorized(request,accessSecret)){
+      if(url.pathname==="/"&&request.method==="GET")return new Response(entrance,{status:200,headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'"}});
+      return json({ok:false,error:"Abra o link de acesso do SIGEP."},403);
+    }
     if(url.pathname==="/teste"&&request.method==="GET"){
       try{const result=await google(env,{method:"lerNuvem",args:[]});return result.ok?reply("SIGEP 10.0 - Conexão com Google Drive confirmada!"):reply("Conexão não confirmada.",502);}
       catch{return reply("Falha na conexão com Google Drive.",502);}
