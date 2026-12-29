@@ -190,9 +190,20 @@ function clienteNuvemSIGEP_() {
   let rev=0, synced='', ready=false, busy=false, closing=false, blocked=false, pendingClose=null, remoteCandidate=null;
   const panelCloud=document.createElement('section');
   panelCloud.className='panel';
-  panelCloud.innerHTML='<h3 style="margin:0 0 8px">Armazenamento em nuvem</h3><p id="cloudStatus" role="status" aria-live="polite"></p><div class="actions"><button class="secondary" type="button" id="cloudRestore" hidden>Recuperar versão da nuvem</button></div><p class="muted">Salvamento automático no Drive a cada 30 segundos quando houver alterações. AMBIENTE DE TESTE: utilize somente dados fictícios. Este piloto usa uma pasta separada no Drive, sem acesso ao armazenamento operacional.</p>';
+  panelCloud.style.display='none';
+  panelCloud.innerHTML='<p id="cloudStatus" role="status" aria-live="polite" style="margin:0"></p><button class="secondary" type="button" id="cloudRestore" hidden>Recuperar versão da nuvem</button>';
   document.querySelector('main').insertBefore(panelCloud,$('app'));
-  const status=(message,level='wait')=>{const el=$('cloudStatus');el.textContent=message;el.style.color=level==='ok'?'#19753b':level==='err'?'#9c343b':'#8a5700';};
+  const status=(message,level='wait')=>{
+    const el=$('cloudStatus');
+    // Sem quadro de armazenamento na rotina normal. Exibir apenas falhas
+    // ou encerramento pendente, preservando os avisos durante novas tentativas.
+    const needsAttention=level==='err'||(level==='wait'&&Boolean(pendingClose));
+    if(level==='ok'){panelCloud.style.display='none';el.textContent='';return;}
+    if(!needsAttention&&panelCloud.style.display==='none')return;
+    if(needsAttention)panelCloud.style.display='';
+    el.textContent=message;
+    el.style.color=level==='err'?'#9c343b':'#8a5700';
+  };
   function lock(on){$('app').inert=on;$('nav').inert=on;$('cloudRestore').disabled=on;}
   function mark(x,r){rev=r;synced=key(x);try{put(META,{rev:r,key:synced});}catch(e){status('Dados enviados, mas não foi possível registrar a confirmação neste navegador.','err');}}
   function apply(x){
