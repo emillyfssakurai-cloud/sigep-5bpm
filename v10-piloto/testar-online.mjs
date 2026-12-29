@@ -5,6 +5,8 @@ import {randomUUID} from 'node:crypto';
 const require=createRequire(import.meta.url);
 const {chromium}=require(join(process.env.TEMP,'sigep-teste-online','node_modules','playwright-core'));
 const origin='https://sigep-5bpm.bpmcoxim.workers.dev';
+const accessLink=process.env.SIGEP_TEST_ACCESS_LINK||'';
+if(!accessLink.startsWith(origin+'/#')||! /^[a-f0-9]{64}$/.test(accessLink.split('#')[1]||''))throw Error('Configure SIGEP_TEST_ACCESS_LINK com o link privado do piloto. Não publique a chave.');
 const marker='[TESTE AUTOMATICO SIGEP '+randomUUID()+']';
 const field='#f-observacao';
 let browser, a, b, original, inserted, initial, observed, changed=false;
@@ -28,7 +30,7 @@ async function until(page,check){
 }
 async function open(ctx){
   const page=await ctx.newPage();
-  const r=await page.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:60000});
+  const r=await page.goto(accessLink,{waitUntil:'domcontentloaded',timeout:60000});
   if(!r||!r.ok())throw Error('Acesso ao SIGEP recusado: HTTP '+(r?.status()??'desconhecido'));
   await page.getByRole('button',{name:'Alterações',exact:true}).click({timeout:90000});
   await page.locator(field).waitFor({state:'visible'});
