@@ -380,6 +380,8 @@ function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64) {
     const ano = pasta_(p[2],data.slice(0,4));
     const mes = pasta_(ano,data.slice(5,7));
     const word = gravarImutavel_(mes,arquivoWord,Utilities.newBlob(bytes,'application/vnd.openxmlformats-officedocument.wordprocessingml.document',nomeWord));
+    const copiaWord=pastaMes_(pasta_(p[3],'Historico Word'),data,true);
+    gravarImutavel_(copiaWord,arquivoWord,Utilities.newBlob(bytes,'application/vnd.openxmlformats-officedocument.wordprocessingml.document',nomeWord));
     const novo = {revision:atual.revision+1,savedAt:new Date().toISOString(),snapshot:snapshot};
     json_(p[0],ESTADO_ARQ,novo);
     arquivarRegistro_(p,entry);
@@ -393,8 +395,11 @@ function backupDiarioSIGEP_() {
     const atual = lerEstado_(p[0]);
     if (!atual.snapshot) { console.log('Ainda não há serviço sincronizado.'); return; }
     const dia = Utilities.formatDate(new Date(),'America/Campo_Grande','yyyy-MM-dd');
-    const nome = 'backup-'+dia+'-r'+atual.revision+'.json';
-    gravarImutavel_(p[3],nome,Utilities.newBlob(JSON.stringify(atual),'application/json',nome));
+    const g=lerGestao_(p[1]),props=PropertiesService.getScriptProperties(),marca=atual.revision+':'+g.revision;
+    if(props.getProperty('SIGEP_BACKUP_INCREMENTAL_REV')===marca){console.log('Backup diário: nenhuma alteração nova.');return;}
+    const nome = 'backup-'+dia+'-r'+atual.revision+(g.revision?'-g'+g.revision:'')+'.json';
+    gravarImutavel_(p[3],nome,Utilities.newBlob(JSON.stringify({...atual,gestao:g}),'application/json',nome));
+    props.setProperty('SIGEP_BACKUP_INCREMENTAL_REV',marca);
     console.log('Backup confirmado: '+nome);
   });
 }
@@ -677,6 +682,7 @@ function gerirHistorico_(month,id,action,expected,actor,reason,opid,payload){
       const bytes=Utilities.base64Decode(payload.wordBase64);
       if(bytes.length<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4)throw Error('Word retificado inválido.');
       const entry={...current,state:payload.state,retifiedAt:at,retifiedBy:actor,retificationReason:reason};
+      mesRegistro_(entry);
       const dest=pastaGestao_(p[1],'Retificacoes',true),name=opid+'.json';
       gravarImutavel_(dest,name,Utilities.newBlob(JSON.stringify(entry),'application/json',name));
       gravarImutavel_(dest,payload.wordName.slice(0,-5)+' - retificacao - '+opid+'.docx',Utilities.newBlob(bytes,'application/vnd.openxmlformats-officedocument.wordprocessingml.document'));
@@ -688,6 +694,13 @@ function gerirHistorico_(month,id,action,expected,actor,reason,opid,payload){
     }
     const evento={id,month,action,version:version+1,previousVersion:version,actor,reason,at,item};
     gravarImutavel_(audit,eventName,Utilities.newBlob(JSON.stringify(evento),'application/json',eventName));
+    const backupGestao=pasta_(p[3],'Gestao');
+    gravarImutavel_(backupGestao,eventName,Utilities.newBlob(JSON.stringify(evento),'application/json',eventName));
+    if(action==='retificar'){
+      const versao=pastaGestao_(p[1],'Retificacoes',false),jsonFile=arquivo_(versao,item.currentFile),wordName=payload.wordName.slice(0,-5)+' - retificacao - '+opid+'.docx';
+      gravarImutavel_(backupGestao,item.currentFile,jsonFile.getBlob());
+      gravarImutavel_(backupGestao,wordName,arquivo_(versao,wordName).getBlob());
+    }
     if(action==='reabrir'){
       const backup=pastaGestao_(p[1],'Auditoria',true);
       gravarImutavel_(backup,opid+'-estado-anterior.json',Utilities.newBlob(JSON.stringify(atual),'application/json'));
@@ -701,4 +714,123 @@ function gerirHistorico_(month,id,action,expected,actor,reason,opid,payload){
     concluirGestaoPendente_(p,item);
     return {ok:true,status:item.status,version:item.version,revision:atual.revision};
   });
+}
+
+
+// Rotinas silenciosas. Somente pastas de backup do ambiente de demonstração.
+const SIGEP_FUSO_BACKUP='America/Campo_Grande';
+function ativarBackupsSIGEP12(){
+  verificarConta_(true);
+  const existing=ScriptApp.getProjectTriggers();
+  const names=['backupDiarioSIGEP_','backupMensalSIGEP_','limpezaSIGEP_','backupDiarioSIGEP'];
+  for(const t of existing)if(names.includes(t.getHandlerFunction()))ScriptApp.deleteTrigger(t);
+  ScriptApp.newTrigger('backupDiarioSIGEP_').timeBased().everyDays(1).atHour(3).inTimezone(SIGEP_FUSO_BACKUP).create();
+  // Acorda às 04h para iniciar no dia 1 ou retomar um backup mensal grande.
+  ScriptApp.newTrigger('backupMensalSIGEP_').timeBased().everyDays(1).atHour(4).inTimezone(SIGEP_FUSO_BACKUP).create();
+  ScriptApp.newTrigger('limpezaSIGEP_').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(5).inTimezone(SIGEP_FUSO_BACKUP).create();
+  console.log('Gatilhos SIGEP configurados: diário 03h, mensal 04h, domingo 05h.');
+}
+function backupMensalSIGEP_(){
+  verificarConta_(false);
+  const props=PropertiesService.getScriptProperties(),now=new Date(),day=Utilities.formatDate(now,SIGEP_FUSO_BACKUP,'yyyy-MM-dd');
+  const pendingKey='SIGEP_BACKUP_MENSAL_PENDENTE',leaseKey='SIGEP_BACKUP_MENSAL_LEASE';
+  let month=props.getProperty(pendingKey);
+  if(!month&&day.slice(8)!=='01')return;
+  if(!month)month=day.slice(0,7);
+  mesValido_(month);
+  const lease=Utilities.getUuid();
+  const acquired=exclusivo_(()=>{
+    const old=JSON.parse(props.getProperty(leaseKey)||'null');
+    if(old&&old.until>Date.now())return false;
+    props.setProperty(leaseKey,JSON.stringify({id:lease,until:Date.now()+10*60*1000}));return true;
+  });
+  if(!acquired)return;
+  try{
+    const p=pastas_(),mensais=pasta_(p[3],'Mensais'),destino=pasta_(mensais,month);
+    const manifestFile=arquivo_(destino,'manifesto.json');
+    let job=manifestFile?JSON.parse(manifestFile.getBlob().getDataAsString('UTF-8')):null;
+    if(job?.complete){props.deleteProperty(pendingKey);return;}
+    if(!job){
+      // Trava apenas a captura do estado e da gestão; as cópias grandes ocorrem fora da trava.
+      job=exclusivo_(()=>{
+        const atual=lerEstado_(p[0]);garantirMensal_(p,atual);
+        const estado=pasta_(destino,PASTAS_SIGEP[0]),hist=pasta_(destino,PASTAS_SIGEP[1]),word=pasta_(destino,PASTAS_SIGEP[2]);
+        const startedAt=new Date().toISOString();
+        json_(estado,ESTADO_ARQ,atual);
+        json_(hist,'gestao.json',lerGestao_(p[1]));
+        const recent=arquivo_(p[1],'recentes.json');if(recent)gravarImutavel_(hist,'recentes.json',recent.getBlob());
+        const data={version:1,month,startedAt,complete:false,copied:0,derivedSkipped:0,
+          queue:[{src:p[1].getId(),dst:hist.getId(),token:null},{src:p[2].getId(),dst:word.getId(),token:null}]};
+        json_(destino,'manifesto.json',data);return data;
+      });
+    }
+    props.setProperty(pendingKey,month);
+    const deadline=Date.now()+4*60*1000;
+    let batch=0;
+    while(job.queue.length&&Date.now()<deadline&&batch<120){
+      const task=job.queue[0],src=DriveApp.getFolderById(task.src),dst=DriveApp.getFolderById(task.dst);
+      let files;
+      try{files=task.token?DriveApp.continueFileIterator(task.token):src.getFiles();}
+      catch(_){files=src.getFiles();}
+      while(files.hasNext()&&Date.now()<deadline&&batch<120){
+        const file=files.next(),name=file.getName();batch++;
+        if(file.getDateCreated().getTime()>new Date(job.startedAt).getTime())continue;
+        if(arquivo_(dst,name))continue;
+        // Índices mensais são derivados; se mudaram após a captura, os JSON originais
+        // e a gestão capturada continuam suficientes para reconstrução.
+        if(name==='indice.json'&&file.getLastUpdated().getTime()>new Date(job.startedAt).getTime()){job.derivedSkipped++;continue;}
+        if(['gestao.json','recentes.json'].includes(name))continue;
+        file.makeCopy(name,dst);job.copied++;
+      }
+      if(files.hasNext()){task.token=files.getContinuationToken();json_(destino,'manifesto.json',job);break;}
+      const folders=src.getFolders();
+      while(folders.hasNext()){
+        const folder=folders.next(),child=pasta_(dst,folder.getName());
+        job.queue.push({src:folder.getId(),dst:child.getId(),token:null});
+      }
+      job.queue.shift();
+      json_(destino,'manifesto.json',job);
+    }
+    if(!job.queue.length){
+      job.complete=true;job.finishedAt=new Date().toISOString();json_(destino,'manifesto.json',job);props.deleteProperty(pendingKey);
+      console.log('Backup mensal concluído: '+month+' — '+job.copied+' arquivo(s).');
+    }else console.log('Backup mensal parcial: '+month+' — retomada na próxima madrugada.');
+  }finally{
+    exclusivo_(()=>{const cur=JSON.parse(props.getProperty(leaseKey)||'null');if(cur?.id===lease)props.deleteProperty(leaseKey);});
+  }
+}
+function limpezaSIGEP_(){
+  verificarConta_(false);
+  const p=pastas_(),backup=p[3],now=Date.now(),day=86400000;
+  let removed=0;
+  const snapshots=[],files=backup.getFiles();
+  while(files.hasNext()){
+    const f=files.next();
+    if(/^backup-\d{4}-\d{2}-\d{2}-r\d+(?:-g\d+)?\.json$/.test(f.getName()))snapshots.push(f);
+  }
+  snapshots.sort((a,b)=>b.getLastUpdated().getTime()-a.getLastUpdated().getTime());
+  // Não remover a última cópia diária mesmo se o sistema ficou sem alterações por meses.
+  for(const f of snapshots.slice(1))if(now-f.getLastUpdated().getTime()>30*day){f.setTrashed(true);removed++;}
+  for(const [folderName,pattern,days] of [
+    ['Conflitos',/^conflito-\d{4}-\d{2}-\d{2}-r\d+-[a-zA-Z0-9-]+-(?:local|remoto)\.json$/,30],
+    ['Temporarios',/^tmp-[a-zA-Z0-9._-]+$/,7],
+    ['Logs',/^log-[a-zA-Z0-9._-]+$/,30]
+  ]){
+    const dir=pastaExistente_(backup,folderName);if(!dir)continue;
+    const it=dir.getFiles();while(it.hasNext()){const f=it.next();if(pattern.test(f.getName())&&now-f.getLastUpdated().getTime()>days*day){f.setTrashed(true);removed++;}}
+  }
+  const mensais=pastaExistente_(backup,'Mensais');
+  if(mensais){
+    const completed=[],it=mensais.getFolders();
+    while(it.hasNext()){
+      const folder=it.next(),name=folder.getName();if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(name))continue;
+      const f=arquivo_(folder,'manifesto.json');if(!f)continue;
+      const job=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+      if(job.version===1&&job.month===name&&job.complete===true)completed.push(folder);
+    }
+    completed.sort((a,b)=>b.getName().localeCompare(a.getName()));
+    // Últimas doze cópias completas; nunca apagar um backup incompleto ou os originais.
+    for(const folder of completed.slice(12)){folder.setTrashed(true);removed++;}
+  }
+  console.log('Limpeza SIGEP concluída: '+removed+' cópia(s) obsoleta(s) movida(s) à lixeira do Drive.');
 }
