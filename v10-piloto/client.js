@@ -172,6 +172,17 @@ function clienteNuvemSIGEP_() {
     for(let i=0;i<t.length;i++){a=Math.imul(a^t.charCodeAt(i),16777619);b=Math.imul(b,33)^t.charCodeAt(i);}
     return t.length+':'+(a>>>0).toString(16)+':'+(b>>>0).toString(16);
   };
+  // A versão 11 guardava apenas a revisão e a impressão do conteúdo.
+  // Reconhecer essa confirmação antes de exigir a base completa da versão 12.
+  function legacyBaseDecision(meta,local,raw,remote){
+    if(!meta||meta.base||!Number.isSafeInteger(meta.rev)||meta.rev<0||meta.rev>remote.revision||typeof meta.key!=='string')return '';
+    if(meta.key===key(remote.snapshot)&&meta.rev===remote.revision)return 'remote-base';
+    if(raw&&meta.key===key(raw))return 'local-confirmed';
+    const old=sigepCopy_(local);
+    for(const k of ['people','docs'])for(const row of old.state[k])if(/^legacy-(people|docs)-\d+$/.test(row._sigepId||''))delete row._sigepId;
+    if(meta.key===key(old))return 'local-confirmed';
+    return '';
+  }
   const direct = async (method,...args) => {
     const response = await fetch(SIGEP_GATEWAY + '/api/sigep', {
       method:'POST',headers:{'Content-Type':'application/json'},
@@ -263,9 +274,17 @@ function clienteNuvemSIGEP_() {
           // Reutiliza a base confirmada para preservar as edições realizadas offline.
           baseCloud=sigepNormalize_(meta.base);rev=meta.rev;synced=key(baseCloud);
           if(!pendingClose&&sigepEqual_(sigepContent_(local),sigepContent_(baseCloud))){apply(rr);mark(rr,remote.revision);}
-        }else if(meta&&meta.rev===remote.revision&&meta.key===key(remote.snapshot)){
-          mark(rr,remote.revision);
-        }else return blockRemote(remote,'Há alterações locais e remotas sem uma base de comparação confirmada.');
+        }else{
+          let rawLocal=null;try{rawLocal=lastRaw?JSON.parse(lastRaw):null}catch(_){}
+          const migration=legacyBaseDecision(meta,local,rawLocal,remote);
+          if(migration==='remote-base'){
+            mark(rr,remote.revision);
+          }else if(migration==='local-confirmed'&&!pendingClose){
+            // Rascunho local comprovadamente já confirmado na versão anterior.
+            // A nuvem pode ter avançado desde então. Guardar o original antes de atualizar.
+            protectLocalVersions(rawLocal||local,rr);apply(rr);mark(rr,remote.revision);
+          }else return blockRemote(remote,'Há alterações locais e remotas sem uma base de comparação confirmada.');
+        }
       }else{
         if(meta&&meta.rev>0)return blockRemote(remote,'O estado remoto desapareceu. Não foi recriado automaticamente.');
         if(local.history.length)return blockRemote(remote,'Há histórico local sem migração confirmada.');
@@ -598,7 +617,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,30000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.0 em desenvolvimento · Ambiente de demonstração';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.0.1 · Ambiente de demonstração';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
