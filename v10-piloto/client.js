@@ -180,6 +180,10 @@ function clienteNuvemSIGEP_() {
   };
   const rpc = direct;
   let rev=0, synced='', ready=false, busy=false, closing=false, blocked=false, pendingClose=null, remoteCandidate=null;
+  const cloudIndicator=document.createElement('small');
+  cloudIndicator.id='cloudIndicator';cloudIndicator.setAttribute('role','status');cloudIndicator.setAttribute('aria-live','polite');
+  cloudIndicator.style.cssText='justify-self:end;text-align:right;font-size:13px;color:#c5d7e6';
+  document.querySelector('header').append(cloudIndicator);
   const panelCloud=document.createElement('section');
   panelCloud.className='panel';
   panelCloud.style.display='none';
@@ -187,6 +191,9 @@ function clienteNuvemSIGEP_() {
   document.querySelector('main').insertBefore(panelCloud,$('app'));
   const status=(message,level='wait')=>{
     const el=$('cloudStatus');
+    if(level==='ok'){cloudIndicator.textContent='Sincronizado';cloudIndicator.style.color='#c7edcc';}
+    else if(level==='err'){cloudIndicator.textContent=!navigator.onLine?'Sem internet — confira o salvamento local':'Falha no salvamento';cloudIndicator.style.color='#ffd4c9';}
+    else{cloudIndicator.textContent='Sincronizando…';cloudIndicator.style.color='#c5d7e6';}
     // Sem quadro de armazenamento na rotina normal. Exibir apenas falhas
     // ou encerramento pendente, preservando os avisos durante novas tentativas.
     const needsAttention=level==='err'||(level==='wait'&&Boolean(pendingClose));
@@ -196,6 +203,14 @@ function clienteNuvemSIGEP_() {
     el.textContent=message;
     el.style.color=level==='err'?'#9c343b':'#8a5700';
   };
+  const refreshLocalStatus=refreshSaveStatus;
+  refreshSaveStatus=function(){
+    refreshLocalStatus();
+    if(storageProblem||conflict){cloudIndicator.textContent='Falha no salvamento local';cloudIndicator.style.color='#ffd4c9';}
+    else if(!navigator.onLine){cloudIndicator.textContent='Sem internet — salvo localmente';cloudIndicator.style.color='#ffe0a0';}
+    else if(ready&&!busy&&!closing&&!blocked){try{const changed=key(pack())!==synced;cloudIndicator.textContent=changed?'Aguardando sincronização':'Sincronizado';cloudIndicator.style.color=changed?'#c5d7e6':'#c7edcc';}catch(_){}}
+  };
+  window.addEventListener('offline',()=>refreshSaveStatus());
   function lock(on){$('app').inert=on;$('nav').inert=on;$('cloudRestore').disabled=on;}
   function mark(x,r){rev=r;synced=key(x);try{put(META,{rev:r,key:synced});}catch(e){status('Dados enviados, mas não foi possível registrar a confirmação neste navegador.','err');}}
   function apply(x, destino=tab){
@@ -383,7 +398,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,30000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 11.0 · Ambiente de demonstração';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.0 em desenvolvimento · Ambiente de demonstração';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
