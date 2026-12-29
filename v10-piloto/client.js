@@ -190,10 +190,10 @@ function clienteNuvemSIGEP_() {
   let rev=0, synced='', ready=false, busy=false, closing=false, blocked=false, pendingClose=null, remoteCandidate=null;
   const panelCloud=document.createElement('section');
   panelCloud.className='panel';
-  panelCloud.innerHTML='<h3 style="margin:0 0 8px">Armazenamento em nuvem</h3><p id="cloudStatus" role="status" aria-live="polite"></p><div class="actions"><button class="secondary" type="button" id="cloudExport">Salvar cópia de segurança local (.json)</button><button class="secondary" type="button" id="cloudRestore" hidden>Recuperar versão da nuvem</button></div><p class="muted">Salvamento automático no Drive a cada 30 segundos quando houver alterações. AMBIENTE DE TESTE: utilize somente dados fictícios. Este piloto usa uma pasta separada no Drive, sem acesso ao armazenamento operacional.</p>';
+  panelCloud.innerHTML='<h3 style="margin:0 0 8px">Armazenamento em nuvem</h3><p id="cloudStatus" role="status" aria-live="polite"></p><div class="actions"><button class="secondary" type="button" id="cloudRestore" hidden>Recuperar versão da nuvem</button></div><p class="muted">Salvamento automático no Drive a cada 30 segundos quando houver alterações. AMBIENTE DE TESTE: utilize somente dados fictícios. Este piloto usa uma pasta separada no Drive, sem acesso ao armazenamento operacional.</p>';
   document.querySelector('main').insertBefore(panelCloud,$('app'));
   const status=(message,level='wait')=>{const el=$('cloudStatus');el.textContent=message;el.style.color=level==='ok'?'#19753b':level==='err'?'#9c343b':'#8a5700';};
-  function lock(on){$('app').inert=on;$('nav').inert=on;$('cloudRestore').disabled=on;$('cloudExport').disabled=on;}
+  function lock(on){$('app').inert=on;$('nav').inert=on;$('cloudRestore').disabled=on;}
   function mark(x,r){rev=r;synced=key(x);try{put(META,{rev:r,key:synced});}catch(e){status('Dados enviados, mas não foi possível registrar a confirmação neste navegador.','err');}}
   function apply(x){
     if(!x||x.version!==1||!x.state||!Array.isArray(x.history)||!Array.isArray(x.state.people)||!Array.isArray(x.state.docs)||!Array.isArray(x.state.rot)||x.state.rot.length!==activities.length)throw Error('Formato remoto incompatível.');
@@ -202,8 +202,7 @@ function clienteNuvemSIGEP_() {
     s=copy(x.state);history=copy(x.history);drafts=copy(x.drafts||{Pessoas:null,Documentos:null});tab=nav.includes(x.tab)?x.tab:'Início';
     storedTime=x.savedAt||'';dirty=false;auto=true;conflict=false;storageProblem='';activeReport=null;render();
   }
-  function downloadBackup(){try{const blob=new Blob([JSON.stringify(pack(),null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='SIGEP-copia-local-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}catch(e){alert('Não foi possível exportar: '+e.message);}}
-  function blockRemote(remote,why){ready=false;blocked=true;remoteCandidate=remote;$('cloudRestore').hidden=!remote.snapshot;status(why+' Salve uma cópia local antes de recuperar a nuvem. Nenhum registro foi sobrescrito.','err');}
+  function blockRemote(remote,why){ready=false;blocked=true;remoteCandidate=remote;$('cloudRestore').hidden=!remote.snapshot;status(why+' Nenhum registro foi sobrescrito. A recuperação preservará uma cópia local automaticamente antes da substituição.','err');}
   async function boot(){
     if(busy||closing)return;busy=true;lock(true);status('Consultando o Google Drive do BPM…');
     try{
@@ -246,7 +245,7 @@ function clienteNuvemSIGEP_() {
     if(busy||closing)return warn('Aguarde a operação de salvamento atual terminar.');
     if(!ready||blocked||conflict)return warn('A nuvem precisa estar conectada antes de encerrar. Os dados foram mantidos.');
     const x=pack(),errors=validate();if(errors.length)return warn('Confira os campos: '+errors.join('\n'));
-    if(pendingClose&&pendingClose.key!==key(x))return warn('Os dados do encerramento pendente foram alterados. Exporte uma cópia e recupere o registro antes de tentar novamente.');
+    if(pendingClose&&pendingClose.key!==key(x))return warn('Os dados do encerramento pendente foram alterados. O rascunho foi preservado. Confira o conflito antes de continuar.');
     if(quiet&&!pendingClose)return;
     if(!pendingClose&&!confirm('Confirma a conferência da Parte Diária? O Word e o histórico serão guardados no Drive do BPM antes de liberar o próximo serviço.'))return;
     if(!persist())return warn('Falha no armazenamento local. O formulário foi mantido.');
@@ -265,10 +264,9 @@ function clienteNuvemSIGEP_() {
     finally{closing=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}}
   }
   newShift=closeCloud;
-  $('cloudExport').onclick=downloadBackup;
   $('cloudRestore').onclick=async()=>{
-    if(!remoteCandidate||!remoteCandidate.snapshot||!confirm('Você já salvou a cópia local? Recuperar a versão do Drive substituirá o rascunho deste navegador.'))return;
-    busy=true;lock(true);try{const latest=await rpc('lerNuvem');if(!latest.snapshot||latest.revision!==remoteCandidate.revision)throw Error('O estado remoto mudou; consulte novamente.');apply(latest.snapshot);mark(latest.snapshot,latest.revision);localStorage.removeItem(PENDING);pendingClose=null;blocked=false;ready=true;remoteCandidate=null;$('cloudRestore').hidden=true;status('Versão da nuvem recuperada.','ok');}catch(e){status(e.message,'err');}finally{busy=false;lock(false);}
+    if(!remoteCandidate||!remoteCandidate.snapshot||!confirm('Recuperar a versão do Drive substituirá o rascunho atual. Uma cópia de recuperação será preservada automaticamente neste navegador.'))return;
+    busy=true;lock(true);try{const latest=await rpc('lerNuvem');if(!latest.snapshot||latest.revision!==remoteCandidate.revision)throw Error('O estado remoto mudou; consulte novamente.');put(STORAGE_KEY+'-recuperacao-'+Date.now(),{snapshot:pack(),meta:get(META),pending:get(PENDING)});apply(latest.snapshot);mark(latest.snapshot,latest.revision);localStorage.removeItem(PENDING);pendingClose=null;blocked=false;ready=true;remoteCandidate=null;$('cloudRestore').hidden=true;status('Versão da nuvem recuperada.','ok');}catch(e){status(e.message,'err');}finally{busy=false;lock(false);}
   };
   async function autoSync(){
     if(blocked||closing||busy||conflict)return;
