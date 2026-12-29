@@ -326,7 +326,7 @@ function lerHistorico_(m,id) {
 
 function lerNuvem_() {
   verificarConta_(false);
-  return exclusivo_(() => { const p=pastas_(),a=lerEstado_(p[0]);garantirMensal_(p,a);return {...a,schema:2}; });
+  return exclusivo_(() => { const p=pastas_(),a=lerEstado_(p[0]);garantirMensal_(p,a);return {...a,schema:2,historyRevision:lerGestao_(p[1]).revision}; });
 }
 function salvarNuvem_(snapshot, revisaoEsperada) {
   verificarConta_(false);
