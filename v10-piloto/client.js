@@ -157,6 +157,11 @@ function clienteNuvemSIGEP_() {
   'use strict';
   const META = STORAGE_KEY + '-nuvem-v1';
   const PENDING = STORAGE_KEY + '-encerramento-v1';
+  const SYNC_OP=STORAGE_KEY+'-operacao-nuvem-v12';
+  let pendingSync=null;
+  try{pendingSync=JSON.parse(sessionStorage.getItem(SYNC_OP)||'null')}catch(_){}
+  function rememberSync(op){pendingSync=op;try{if(op)sessionStorage.setItem(SYNC_OP,JSON.stringify(op));else sessionStorage.removeItem(SYNC_OP)}catch(_){}}
+
   const copy = x => JSON.parse(JSON.stringify(x));
   const get = k => { const x = localStorage.getItem(k); return x ? JSON.parse(x) : null; };
   const put = (k,v) => localStorage.setItem(k,JSON.stringify(v));
@@ -234,10 +239,21 @@ function clienteNuvemSIGEP_() {
       const hadLocal=Boolean(lastRaw),local=pack(),meta=get(META);pendingClose=get(PENDING);
       const remote=await rpc('lerNuvem');
       if(!remote||remote.schema!==2||!Number.isSafeInteger(remote.revision))throw Error('Servidor mensal ainda não implantado. Preserve os dados locais.');
-      if(pendingClose && remote.snapshot && remote.snapshot.history.some(h=>h.id===pendingClose.id)){
-        const entry=remote.snapshot.history.find(h=>h.id===pendingClose.id);
-        if(pendingClose.key!==key(local)||JSON.stringify(entry.state)!==JSON.stringify(local.state))return blockRemote(remote,'Encerramento localizado, mas os dados locais divergem.');
-        apply(remote.snapshot);mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;
+      let archived=null;
+      if(pendingClose&&remote.snapshot){
+        const month=pendingClose.month||(local.state.ini||pendingClose.closedAt).slice(0,7);
+        archived=await rpc('lerHistorico',month,pendingClose.id);
+        if(!archived&&Number.isSafeInteger(pendingClose.revision??meta?.rev)&&remote.revision!==(pendingClose.revision??meta.rev)){
+          // Uma revisão diferente só libera o rascunho depois de confirmar que o ID
+          // do encerramento não foi arquivado. A cópia local continua disponível.
+          protectLocalVersions(local,remote.snapshot);
+          localStorage.removeItem(PENDING);pendingClose=null;
+          status('Encerramento não efetuado: outra sessão atualizou o serviço. Revise os registros antes de encerrar novamente.','err');
+        }
+      }
+      if(pendingClose&&archived&&remote.snapshot){
+        if(pendingClose.key!==key(local)||!sigepEqual_(archived.state,local.state))return blockRemote(remote,'Encerramento localizado, mas os dados locais divergem.');
+        apply(remote.snapshot);mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;rememberSync(null);
       }else if(remote.snapshot){
         const rr=sigepNormalize_(remote.snapshot);
         if(!hadLocal||sigepEqual_(sigepContent_(local),sigepContent_(rr))){
@@ -262,13 +278,16 @@ function clienteNuvemSIGEP_() {
   async function sync(){
     if(!ready||busy||closing||blocked||pendingClose||conflict||!baseCloud)return;
     if(!persist()){status('Falha local. A sincronização foi suspensa para evitar conflitos.','err');return;}
-    const sent=pack(),base=copy(baseCloud),revision=rev;
-    const changed=!sigepEqual_(sigepContent_(sent),sigepContent_(base));
+    let sent=pack(),base=copy(baseCloud),revision=rev;
+    if(pendingSync&&(pendingSync.revision!==revision||!sigepEqual_(sigepContent_(pendingSync.base),sigepContent_(base))||sigepEpoch_(pendingSync.sent)!==sigepEpoch_(sent)))rememberSync(null);
+    if(pendingSync){sent=copy(pendingSync.sent);base=copy(pendingSync.base);revision=pendingSync.revision;}
+    const changed=Boolean(pendingSync)||!sigepEqual_(sigepContent_(sent),sigepContent_(base));
+    if(changed&&!pendingSync)rememberSync({id:newRecordId(),base,sent,revision});
     busy=true;status(changed?'Enviando alterações ao Drive…':'Consultando novas alterações…');
     try{
-      const remote=changed?await rpc('mesclarNuvem',base,sent,revision):await rpc('lerNuvem');
+      const remote=changed?await rpc('mesclarNuvem',base,{...sent,_sigepOp:pendingSync.id},revision):await rpc('lerNuvem');
       if(!remote||!Number.isSafeInteger(remote.revision)||remote.revision<revision)throw Error('Confirmação inválida.');
-      if(remote.epochConflict)return blockRemote(remote,'O serviço foi encerrado em outro dispositivo. As alterações do turno anterior foram preservadas.');
+      if(remote.epochConflict){rememberSync(null);return blockRemote(remote,'O serviço foi encerrado em outro dispositivo. As alterações do turno anterior foram preservadas.');}
       if(!remote.snapshot){
         if(revision!==0||changed)throw Error('O estado remoto não foi confirmado.');
         status('Nuvem conectada. Nenhuma alteração pendente.','ok');return;
@@ -283,7 +302,7 @@ function clienteNuvemSIGEP_() {
       const historyChanged=!sigepEqual_(now.history,confirmed.history)||now.serviceId!==confirmed.serviceId;
       if(historyChanged)recentCache=null;
       if(!sigepEqual_(sigepContent_(now),sigepContent_(m.snapshot)))apply(m.snapshot);
-      mark(confirmed,remote.revision);
+      mark(confirmed,remote.revision);if(changed)rememberSync(null);
       const pending=!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud));
       status(pending?'Novas alterações aguardando sincronização.':'Sincronizado com o Drive do BPM.',pending?'wait':'ok');
     }catch(e){ready=false;status('Não sincronizado: '+e.message+' — dados mantidos localmente.','err');}
@@ -475,20 +494,22 @@ function clienteNuvemSIGEP_() {
           if(!ready||blocked||conflict||!baseCloud||!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud)))throw Error('Confirme o salvamento do turno em andamento antes de reabrir.');
         }
         if(busy||closing)throw Error('Outra operação foi iniciada. Tente novamente.');
-        busy=true;
+        const beforeReopen=action==='reabrir'?pack():null;
+        busy=true;if(action==='reabrir')lock(true);
         try{
           const result=await rpc('gerirHistorico',month,row.id,action,row.gestaoVersion||0,actor,reason,newRecordId(),payload);
           if(!result?.ok)throw Error('Alteração não confirmada.');
           recentCache=null;
           if(action==='reabrir'){
             if(!result.snapshot)throw Error('Reabertura registrada, mas o turno não foi recebido. A sincronização tentará recuperar.');
-            apply(result.snapshot,'Serviço');mark(result.snapshot,result.revision);status('Serviço reaberto.','ok');
+            if(!sigepEqual_(sigepContent_(pack()),sigepContent_(beforeReopen))){protectLocalVersions(pack(),result.snapshot);return blockRemote(result,'O turno local mudou durante a reabertura. Nenhum rascunho foi apagado.');}
+            apply(result.snapshot,'Serviço');mark(result.snapshot,result.revision);rememberSync(null);status('Serviço reaberto.','ok');
           }else if(live()){
             if(mode==='trash')await showTrash(0);
             else if(mode==='search')await pesquisar(select.value,query.value.trim(),0);
             else{loaded=recentCache=await rpc('listarRecentes');preencherMeses(loaded);mostrarRecentes(loaded);}
           }
-        }finally{busy=false;}
+        }finally{busy=false;if(action==='reabrir')lock(false);}
       }catch(e){if(live())statusEl.textContent='Operação não confirmada: '+e.message;else alert(e.message)}
       finally{button.disabled=false;}
     }
@@ -556,7 +577,7 @@ function clienteNuvemSIGEP_() {
   newShift=closeCloud;
   $('cloudRestore').onclick=async()=>{
     if(!remoteCandidate||!remoteCandidate.snapshot||!confirm('Recuperar a versão do Drive substituirá o rascunho atual. Uma cópia de recuperação será preservada automaticamente neste navegador.'))return;
-    busy=true;lock(true);try{const latest=await rpc('lerNuvem');if(!latest.snapshot||latest.revision!==remoteCandidate.revision)throw Error('O estado remoto mudou; consulte novamente.');put(STORAGE_KEY+'-recuperacao-'+Date.now(),{snapshot:pack(),meta:get(META),pending:get(PENDING)});apply(latest.snapshot);mark(latest.snapshot,latest.revision);localStorage.removeItem(PENDING);pendingClose=null;blocked=false;ready=true;remoteCandidate=null;$('cloudRestore').hidden=true;status('Versão da nuvem recuperada.','ok');}catch(e){status(e.message,'err');}finally{busy=false;lock(false);}
+    busy=true;lock(true);try{const latest=await rpc('lerNuvem');if(!latest.snapshot||latest.revision!==remoteCandidate.revision)throw Error('O estado remoto mudou; consulte novamente.');put(STORAGE_KEY+'-recuperacao-'+Date.now(),{snapshot:pack(),meta:get(META),pending:get(PENDING)});lastRaw=localStorage.getItem(STORAGE_KEY);apply(latest.snapshot);mark(latest.snapshot,latest.revision);rememberSync(null);localStorage.removeItem(PENDING);pendingClose=null;blocked=false;ready=true;remoteCandidate=null;$('cloudRestore').hidden=true;status('Versão da nuvem recuperada.','ok');}catch(e){status(e.message,'err');}finally{busy=false;lock(false);}
   };
   async function autoSync(){
     if(blocked||closing||busy||conflict)return;
