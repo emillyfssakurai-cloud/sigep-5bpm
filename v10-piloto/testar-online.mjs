@@ -1,12 +1,11 @@
-// Teste E2E do PILOTO. Executar na rede autorizada, sem outras sessões editando.
+// Teste E2E do PILOTO. Executar somente com dados fictícios, sem outras sessões editando.
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 const require=createRequire(import.meta.url);
 const {chromium}=require(join(process.env.TEMP,'sigep-teste-online','node_modules','playwright-core'));
 const origin='https://sigep-5bpm.bpmcoxim.workers.dev';
-const accessLink=process.env.SIGEP_TEST_ACCESS_LINK||'';
-if(!accessLink.startsWith(origin+'/#')||! /^[a-f0-9]{64}$/.test(accessLink.split('#')[1]||''))throw Error('Configure SIGEP_TEST_ACCESS_LINK com o link privado do piloto. Não publique a chave.');
+const accessLink=origin+'/';
 const marker='[TESTE AUTOMATICO SIGEP '+randomUUID()+']';
 const field='#f-observacao';
 let browser, a, b, original, inserted, initial, observed, changed=false;
