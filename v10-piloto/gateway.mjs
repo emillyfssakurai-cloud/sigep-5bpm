@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {resolve,dirname} from 'node:path';
 
 export function validateRequest(x){
-  const counts={lerNuvem:0,salvarNuvem:2,encerrarNuvem:5,listarRecentes:0,listarMeses:0,buscarHistorico:3,lerHistorico:2};
+  const counts={lerNuvem:0,mesclarNuvem:3,salvarNuvem:2,encerrarNuvem:5,listarRecentes:0,listarMeses:0,buscarHistorico:3,lerHistorico:2};
   return !!x&&typeof x==='object'&&Object.hasOwn(counts,x.method)&&Array.isArray(x.args)&&x.args.length===counts[x.method];
 }
 export function signRequest(x,secret,ts=Date.now(),nonce=randomBytes(16).toString('hex')){
