@@ -1,5 +1,5 @@
 const activities=['Atendimento 190 e despacho de ocorrências às VTRs','Planilha de operações vigentes','Planilha de atendimento 190','Planilha diária de área (CPA-6)','Documento de ocorrência de vulto/e-mail CPA-6'];const $=id=>document.getElementById(id);const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const localDate=()=>{let d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};const time=()=>new Date().toTimeString().slice(0,5);function blank(){return {num:'',turno:'',ini:'',hi:'',fim:'',hf:'',anterior:'',anteriorGrad:'',anteriorMat:'',resp:'',respGrad:'',respMat:'',prox:'',proxGrad:'',proxMat:'',mat:'',pes:'',alt:'',observacao:'',pendencias:'',providencia:'',rot:activities.map(()=>({status:'',obs:''})),people:[],docs:[]}}let s=blank();let history=[];let activeReport=null;let tab='Início';let dirty=false;let drafts={Pessoas:null,Documentos:null};let auto=true,storedTime='',storageProblem='',lastRaw=null,conflict=false;const STORAGE_KEY='sigep-5bpm-rascunho-v1';const docKeys=['dh','dr','dn','dproto','dd','ds'];
-let localServiceId='primeiro',localBase=null,localChannel=null,localRefreshQueued=false;
+let localServiceId='primeiro',localBase=null,localChannel=null,localRefreshQueued=false,historyRefreshHook=null;
 function newRecordId(){return crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2)}
 function assignIds(){for(const k of ['people','docs'])for(const row of s[k])if(!row._sigepId)row._sigepId=newRecordId()}
 function localSnapshot(){assignIds();return sigepNormalize_({version:1,archiveVersion:2,serviceId:localServiceId,state:s,drafts,tab,savedAt:storedTime||new Date().toISOString(),history})}
@@ -15,7 +15,7 @@ function renderPreservingFocus(){
   if(!target&&aria&&!row)target=[...$('app').querySelectorAll('[aria-label]')].find(e=>e.getAttribute('aria-label')===aria);
   if(target){try{target.focus({preventScroll:true});if(selection)target.setSelectionRange(...selection)}catch(_){}}
 }
-function queueLocalRender(){if(localRefreshQueued)return;localRefreshQueued=true;queueMicrotask(()=>{localRefreshQueued=false;renderPreservingFocus()})}
+function queueLocalRender(historyChanged=false){if(tab==='Histórico'&&$('histResults')){if(historyChanged&&historyRefreshHook)historyRefreshHook().catch(()=>{});refreshSaveStatus();return;}if(localRefreshQueued)return;localRefreshQueued=true;queueMicrotask(()=>{localRefreshQueued=false;renderPreservingFocus()})}
 function protectLocalVersions(a,b){localStorage.setItem(STORAGE_KEY+'-recuperacao-'+newRecordId(),JSON.stringify({savedAt:new Date().toISOString(),local:a,outra:b}))}
 function notifyLocal(){try{localChannel?.postMessage({type:'atualizado'})}catch(_){}}
 
@@ -48,7 +48,7 @@ function persist(){
       if(localStorage.getItem(STORAGE_KEY)!==next){protectLocalVersions(ours,target);throw Error('Não foi possível confirmar a gravação local.')}
       lastRaw=next;storedTime=now;target.savedAt=now;localBase=sigepCopy_(target);notifyLocal();
     }
-    if(!sigepEqual_(sigepContent_(ours),sigepContent_(target))){adoptLocalSnapshot(target);queueLocalRender()}
+    if(!sigepEqual_(sigepContent_(ours),sigepContent_(target))){adoptLocalSnapshot(target);queueLocalRender(!sigepEqual_(ours.history,target.history)||ours.serviceId!==target.serviceId)}
     dirty=false;storageProblem='';refreshSaveStatus();return true;
   }catch(e){storageProblem='Falha no salvamento local: '+String(e.message||e)+'. Preserve os dados nesta tela.';dirty=true;refreshSaveStatus();return false}
 }
