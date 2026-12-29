@@ -1,0 +1,90 @@
+import {readFileSync} from 'node:fs';
+
+function testarArquivoMensal(source){
+  const cp=x=>JSON.parse(JSON.stringify(x)),assert=(c,m)=>{if(!c)throw Error(m)},report=[];
+  const iter=a=>{let i=0;return {hasNext:()=>i<a.length,next:()=>a[i++]}};
+  let seq=0,locked=false,failIndex=false;
+  const folders=new Map(),triggers=[];
+  function blob(data,mime,name){const bytes=typeof data==='string'?Array.from(data,ch=>ch.charCodeAt(0)):Array.from(data);return {getBytes:()=>bytes.slice(),getDataAsString:()=>bytes.map(n=>String.fromCharCode(n)).join(''),setName:n=>blob(bytes,mime,n),getName:()=>name,mime};}
+  function folder(name,parent=null){
+    const fs=[],ds=[],id='folder'+(++seq);
+    const o={getName:()=>name,getId:()=>id,getUrl:()=>id,getParents:()=>iter(parent?[parent]:[]),getFoldersByName:n=>iter(ds.filter(x=>x.getName()===n)),getFolders:()=>iter(ds),getFilesByName:n=>iter(fs.filter(x=>x.getName()===n)),getFiles:()=>iter(fs),createFolder:n=>{const d=folder(n,o);ds.push(d);return d},createFile:(n,d,m)=>{
+      if(failIndex&&n==='indice.json')throw Error('FALHA INJETADA');
+      let b=typeof n==='string'?blob(d,m,n):n;const fid='file'+(++seq);
+      const f={getName:()=>b.getName(),getId:()=>fid,getBlob:()=>b,setContent:s=>{if(failIndex&&b.getName()==='indice.json')throw Error('FALHA INJETADA');b=blob(s,b.mime,b.getName());return f},getLastUpdated:()=>new Date()};fs.push(f);return f;
+    }};folders.set(id,o);return o;
+  }
+  const root=folder('TESTE SIGEP 10'),props=new Map([['SIGEP_TEST_FOLDER_ID',root.getId()],['SIGEP_OWNER_EMAIL','teste@example.invalid']]);
+  const env={PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v)})},Session:{getEffectiveUser:()=>({getEmail:()=>'teste@example.invalid'}),getActiveUser:()=>({getEmail:()=>'teste@example.invalid'})},DriveApp:{getFolderById:id=>folders.get(id)},LockService:{getScriptLock:()=>({waitLock:()=>{if(locked)throw Error('lock ocupado');locked=true},releaseLock:()=>{locked=false}})},Utilities:{newBlob:blob,base64Decode:s=>s.split(',').map(Number),base64Encode:x=>JSON.stringify(x),computeDigest:(_a,b)=>b,DigestAlgorithm:{SHA_256:'simulado'},formatDate:()=>'2026-12-29'},ScriptApp:{getProjectTriggers:()=>triggers},console:{log:()=>{}}};
+  const api=new Function(...Object.keys(env),source+'\nreturn {configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_};')(...Object.values(env));
+  api.configurarSIGEP();const p=api.pastas_();
+  const state=(date,num,resp='Militar Fictício')=>({ini:date,fim:date,num:String(num),turno:'1',resp,respGrad:'Sd PM',respMat:'000'+num,people:[],docs:[],rot:[],observacao:'FICTÍCIO'});
+  const entry=(date,num,resp)=>({id:'teste-id-'+num,closedAt:date+'T21:00:00Z',state:state(date,num,resp)});
+  const snap=(s,h,modern=true)=>({version:1,...(modern?{archiveVersion:2}:{}),state:s,history:h,drafts:{Pessoas:null,Documentos:null},tab:'Histórico'});
+  const a=entry('2026-11-30',1,'João Fictício'),b=entry('2026-12-01',2,'Maria Fictícia');
+  const old={revision:10,savedAt:'2026-12-01T21:00:00Z',snapshot:snap(state('2026-12-02',3),[a,b],false)};
+  api.json_(p[0],'estado-atual.json',old);
+  api.json_(p[1],a.id+'.json',a);
+  const run=(name,fn)=>{fn();report.push('PASSOU: '+name)};
+  run('Migração conserva original, arquivos antigos e separa meses',()=>{
+    api.migrarHistoricoMensalSIGEP();
+    const n=api.lerNuvem_();
+    assert(n.schema===2&&n.revision===11&&n.snapshot.history.length===1&&n.snapshot.history[0].id===b.id,'estado não compactado');
+    assert(JSON.stringify(JSON.parse(api.arquivo_(p[3],'pre-migracao-r10.json').getBlob().getDataAsString()))===JSON.stringify(old),'backup original divergente');
+    assert(api.arquivo_(p[1],a.id+'.json'),'registro legado perdido');
+    assert(JSON.stringify(api.listarMeses_())==='["2026-12","2026-11"]','meses incorretos');
+    assert(JSON.stringify(api.lerHistorico_('2026-11',a.id))===JSON.stringify(a),'histórico novembro divergente');
+    assert(api.arquivo_(api.pastaMes_(p[3].getFoldersByName('Historico').next(),'2026-11',false),a.id+'.json'),'backup histórico ausente');
+    api.migrarHistoricoMensalSIGEP();assert(api.lerNuvem_().revision===11,'migração duplicada');
+  });
+  run('Busca por nome sem acento, número, data e matrícula',()=>{
+    for(const q of ['joao','1/2026','30/11/2026','0001','sd pm joao'])assert(api.buscarHistorico_('2026-11',q,0).total===1,'busca '+q);
+    assert(api.buscarHistorico_('2026-12','joao',0).total===0,'mês incorreto');
+    assert(api.buscarHistorico_('2026-12','maria',0).rows[0].id===b.id,'resultado errado');
+  });
+  run('Cliente antigo não sobrescreve estado migrado',()=>{
+    let failed=false;try{api.salvarNuvem_(old.snapshot,11)}catch(e){failed=true}assert(failed&&api.lerNuvem_().revision===11,'cliente antigo aceito');
+  });
+  run('32 encerramentos, paginação e arquivo de estado limitado',()=>{
+    for(let i=3;i<=34;i++){
+      const e=entry('2026-12-'+String((i-3)%28+2).padStart(2,'0'),i);
+      const n=api.lerNuvem_();
+      const res=api.encerrarNuvem_(snap(state('2026-12-29',i+1),[e]),n.revision,e.id,'TESTE-'+i+'.docx','80,75,3,4,1');
+      assert(res.wordId,'Word ausente');
+      assert(api.lerNuvem_().snapshot.history.length===1,'histórico acumulando');
+    }
+    const p1=api.buscarHistorico_('2026-12','',0),p2=api.buscarHistorico_('2026-12','',25);
+    assert(p1.total===33&&p1.rows.length===25&&p2.rows.length===8,'paginação incorreta');
+    assert(new Set([...p1.rows,...p2.rows].map(r=>r.id)).size===33,'duplicação');
+    assert(api.lerHistorico_('2026-11',a.id).id===a.id,'arquivo antigo perdido');
+    assert(JSON.stringify(api.lerNuvem_()).length<3000,'estado não compacto');
+  });
+  run('Repetição de fechamento antigo não cria duplicata',()=>{
+    const n=api.lerNuvem_();const oldEntry=api.lerHistorico_('2026-12','teste-id-3');
+    const res=api.encerrarNuvem_(snap(state('2026-12-29',4),[oldEntry]),11,oldEntry.id,'TESTE-3.docx','80,75,3,4,1');
+    assert(res.alreadyClosed&&api.lerNuvem_().revision===n.revision,'fechamento repetido');
+  });
+  run('Falha após gravar estado: índice recuperado na próxima leitura',()=>{
+    const e=entry('2027-01-01',35),n=api.lerNuvem_();let failed=false;failIndex=true;
+    try{api.encerrarNuvem_(snap(state('2027-01-01',36),[e]),n.revision,e.id,'TESTE-35.docx','80,75,3,4,1')}catch(err){failed=/FALHA INJETADA/.test(err.message)}
+    finally{failIndex=false;}
+    assert(failed,'falha não injetada');
+    assert(api.lerNuvem_().revision===n.revision+1,'estado não confirmado');
+    assert(api.lerHistorico_('2027-01',e.id).id===e.id,'arquivo não recuperado');
+    assert(api.buscarHistorico_('2027-01','',0).total===1,'índice não reparado');
+  });
+  run('Backup diário não acumula todos os turnos',()=>{
+    const n=api.lerNuvem_();api.backupDiarioSIGEP_();
+    const f=api.arquivo_(p[3],'backup-2026-12-29-r'+n.revision+'.json');
+    assert(JSON.parse(f.getBlob().getDataAsString()).snapshot.history.length===1,'backup não compacto');
+  });
+  run('Revisão concorrente rejeitada',()=>{
+    const n=api.lerNuvem_(),s=cp(n.snapshot);
+    api.salvarNuvem_(s,n.revision);let failed=false;
+    try{api.salvarNuvem_(s,n.revision)}catch(e){failed=/CONFLITO/.test(e.message)}
+    assert(failed,'sobrescrita');
+  });
+  return report;
+}
+
+for(const linha of testarArquivoMensal(readFileSync(new URL('./Code.gs',import.meta.url),'utf8')))console.log(linha);
