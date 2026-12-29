@@ -614,10 +614,10 @@ function clienteNuvemSIGEP_() {
     if(!ready||blocked||closing||busy||conflict)return;
     if(pendingClose)await closeCloud(true);else await sync();
   }
-  setInterval(autoSync,30000);
+  setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.0.1 · Ambiente de demonstração';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.0.2 · Ambiente de demonstração';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
