@@ -22,7 +22,10 @@ html=html.replaceAll("connect-src 'none'","connect-src "+(gateway||"'self'"))
  .replace('guardando uma cópia no histórico local.','guardando o histórico e o Word no Drive de teste.')
  .replace('Os serviços ficam neste navegador e perfil. Limpar os dados do site ou trocar de navegador pode remover o acesso ao histórico. Mantenha os documentos exportados no local institucional.','Os serviços encerrados ficam no histórico de demonstração.')
  .replace('Nenhum serviço encerrado neste navegador.','Nenhum serviço encerrado no histórico carregado.')
- .replace('Versão 9.2 · Salvamento automático local','Versão 11.0 · Ambiente de demonstração');
+ .replace('Versão 9.2 · Salvamento automático local','Versão 12.0 em desenvolvimento · Ambiente de demonstração');
+const oldDraft=/<div class="panel autosave"><h3[^>]*>Rascunho do serviço<\/h3><div id="saveState" role="status"><\/div><p class="muted"[^>]*>[^<]*<\/p><\/div>/;
+if(!oldDraft.test(html))throw Error('Quadro de rascunho original não localizado');
+html=html.replace(oldDraft,'<div id="saveState" role="status" hidden></div>');
 const client=readFileSync(join(dir,'client.js'),'utf8');
 if(!html.includes("STORAGE_KEY='sigep-v10-piloto-rascunho-v1'")||!html.endsWith('</body></html>')||/<\/script/i.test(client))throw Error('Modelo ou cliente inesperado');
 html=html.replace('</body></html>',()=>'<script>const SIGEP_GATEWAY='+JSON.stringify(gateway)+';\n'+client+'</'+'script></body></html>');
