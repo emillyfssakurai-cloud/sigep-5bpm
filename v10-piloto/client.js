@@ -319,6 +319,83 @@ function clienteNuvemSIGEP_() {
     finally{closing=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}}
   }
 
+
+  // Editor histórico isolado do rascunho atual. Nunca atribuir ao estado global s.
+  function editHistoricalState(source){
+    return new Promise(resolve=>{
+      const state={...blank(),...copy(source)},dialog=document.createElement('dialog');
+      dialog.style.cssText='width:min(900px,94vw);max-height:86vh;overflow:auto;border:0;border-radius:12px;padding:20px;color:#172b42';
+      dialog.addEventListener('input',e=>e.stopPropagation());dialog.addEventListener('change',e=>e.stopPropagation());
+      const text=(tag,value)=>{const el=document.createElement(tag);el.textContent=value;return el};
+      const btn=(label,fn,cls='secondary')=>{const b=text('button',label);b.type='button';b.className=cls;b.onclick=fn;return b};
+      const actions=()=>{const el=document.createElement('div');el.className='actions';return el};
+      function field(parent,obj,k,label,type='text',options=null){
+        const host=document.createElement('div');host.className='field';const lab=text('label',label);
+        const input=document.createElement(options?'select':type==='textarea'?'textarea':'input');
+        if(options){
+          const vals=options.map(x=>Array.isArray(x)?x:[x,x]);const cur=String(obj[k]??'');
+          if(!vals.some(v=>v[0]===cur))vals.push([cur,cur||'Selecione']);
+          for(const [value,caption] of vals){const opt=text('option',caption);opt.value=value;input.append(opt);}
+        }else if(type!=='textarea')input.type=type;
+        if(type==='checkbox'){input.checked=Boolean(obj[k]);input.onchange=()=>obj[k]=input.checked}
+        else{input.value=String(obj[k]??'');input.oninput=()=>obj[k]=input.value;input.onchange=()=>obj[k]=input.value;}
+        lab.append(input);host.append(lab);parent.append(host);
+      }
+      const section=(title)=>{const el=document.createElement('section');el.className='panel';el.append(text('h3',title));dialog.append(el);return el};
+      const grid=(parent)=>{const el=document.createElement('div');el.className='fields';parent.append(el);return el};
+      dialog.append(text('h2','Retificar Parte Diária'),text('p','Edite somente as informações que precisam de correção. A Parte Diária original será preservada no Drive.'));
+      const ident=grid(section('Identificação'));
+      for(const [k,label,type,options] of [
+        ['num','Número da Parte Diária'],['turno','Turno','text',[['','Selecione'],['1','1º turno'],['2','2º turno']]],
+        ['ini','Data inicial','date'],['hi','Hora inicial','time'],['fim','Data final','date'],['hf','Hora final','time'],
+        ['respGrad','Graduação do responsável'],['resp','Responsável'],['respMat','Matrícula do responsável'],
+        ['anteriorGrad','Graduação do militar anterior'],['anterior','Militar anterior'],['anteriorMat','Matrícula do militar anterior'],
+        ['proxGrad','Graduação do substituto'],['prox','Substituto legal'],['proxMat','Matrícula do substituto']
+      ])field(ident,state,k,label,type||'text',options||null);
+      const routine=section('Rotina do serviço (Checklist)');
+      state.rot.forEach((item,i)=>{
+        const el=document.createElement('div');el.append(text('strong',activities[i]||'Atividade '+(i+1)));routine.append(el);
+        const g=grid(el);field(g,item,'status','Situação','text',[['','Selecione'],['C','Cumprida'],['P','Pendente'],['NA','Não aplicável']]);field(g,item,'obs','Observações','textarea');
+        if(item.repasse)for(const k of Object.keys(item.repasse))field(g,item.repasse,k,'Providência — '+k,'textarea');
+      });
+      function records(title,key,fields,defaults){
+        const parent=section(title),host=document.createElement('div');parent.append(host);
+        function draw(){
+          host.replaceChildren();
+          state[key].forEach((item,i)=>{
+            const block=document.createElement('div');block.style.cssText='border:1px solid #d8e3ea;border-radius:8px;padding:12px;margin:10px 0';
+            block.append(text('strong','Registro '+(i+1)));const g=grid(block);
+            for(const [k,l,t,opts] of fields)field(g,item,k,l,t||'text',opts||null);
+            if(item.repasse)for(const k of Object.keys(item.repasse))field(g,item.repasse,k,'Providência — '+k,'textarea');
+            block.append(btn('Retirar deste registro retificado',()=>{if(confirm('Retirar este registro da versão retificada? O original continuará preservado.')){state[key].splice(i,1);draw()}}));
+            host.append(block);
+          });
+        }
+        parent.append(btn('Adicionar registro',()=>{state[key].push({...defaults,_sigepId:newRecordId()});draw()}));draw();
+      }
+      records('Pessoas','people',[
+        ['nome','Nome'],['doc','Identificação / matrícula'],['cat','Categoria','text',[['V','Visitante'],['PS','Prestador'],['PM','Militar']]],
+        ['prestacao','Prestação de serviço'],['grad','Posto / graduação'],['placa','Placa / prefixo'],['destino','Destino / autorização','textarea'],
+        ['cracha','Crachá'],['entrada','Entrada','time'],['saida','Saída','time'],['devolucao','Devolução','text',['','Sim','Não','NA']],
+        ['cadg','Checagem CADG','text',['','Sem alterações','Com alterações','Pendente','NA']],['cadgObs','Observações CADG','textarea'],['cadgHora','Hora da checagem']
+      ],{nome:'',doc:'',cat:'V',prestacao:'',grad:'',placa:'',destino:'',cracha:'',entrada:'',saida:'',devolucao:'',cadg:'',cadgObs:'',cadgHora:''});
+      records('Documentos','docs',[
+        ['hora','Hora','time'],['remetente','Remetente'],['documento','Tipo de documento'],['protocolo','Número do protocolo'],['destino','Destinatário / setor'],['situacao','Situação','text',['Recebido','Entregue','Pendente']]
+      ],{hora:'',remetente:'',documento:'',protocolo:'',destino:'',situacao:'Recebido'});
+      const alterations=grid(section('Alterações e passagem de serviço'));
+      for(const [k,l] of [['mat','Material'],['pes','Pessoal'],['alt','Outras alterações'],['observacao','Observação do Permanência'],['pendencias','Pendências'],['providencia','Providência para o próximo turno']])field(alterations,state,k,l,'textarea');
+      if(state.repassesRecebidos?.length){
+        const received=section('Pendências recebidas');
+        state.repassesRecebidos.forEach(item=>{const g=grid(received);for(const [k,l,t] of [['nome','Pendência'],['origem','Origem'],['nota','Providência','textarea'],['resolvida','Resolvida','checkbox'],['solucao','Solução','textarea']])field(g,item,k,l,t||'text')});
+      }
+      const foot=actions();let done=false;
+      const finish=value=>{if(done)return;done=true;dialog.close();dialog.remove();resolve(value)};
+      foot.append(btn('Cancelar',()=>finish(null)),btn('Guardar versão retificada',()=>finish(copy(state)),''));
+      dialog.append(foot);dialog.addEventListener('cancel',e=>{e.preventDefault();finish(null)});
+      document.body.append(dialog);dialog.showModal();
+    });
+  }
+
   // Últimos sete: lista pronta no Drive e reaproveitada na memória desta página.
   // Registros completos e buscas anteriores continuam sob demanda.
   let recentCache=null,histGeneration=0;
@@ -328,7 +405,7 @@ function clienteNuvemSIGEP_() {
       '<form id="histForm" class="fields"><label>Mês de referência<select id="histMonth" aria-label="Mês de referência"><option value="">Todos os meses</option></select></label>'+
       '<label>Nome do responsável ou outro termo (opcional)<input type="search" id="histQuery" maxlength="150" autocomplete="off" placeholder="Nome, matrícula ou número da parte"></label>'+
       '<div class="actions"><button type="submit" id="histSubmit">Buscar</button><button type="button" class="secondary" id="histClear">Limpar</button></div></form>'+
-      '<h3 id="histHeading">Últimos 7 serviços encerrados</h3><p id="histStatus" role="status" aria-live="polite">Consultando histórico...</p><div id="histResults"></div>'+
+      '<div class="actions"><button type="button" class="secondary" id="histTrash">Lixeira de serviços cancelados</button></div><h3 id="histHeading">Últimos 7 serviços encerrados</h3><p id="histStatus" role="status" aria-live="polite">Consultando histórico...</p><div id="histResults"></div>'+
       '<div class="actions"><button type="button" onclick="go(\'Serviço\')">Preencher próximo serviço</button></div>');
   };
   const renderAntesHistorico=render;
@@ -346,7 +423,7 @@ function clienteNuvemSIGEP_() {
     form.addEventListener('input',e=>e.stopPropagation());
     form.addEventListener('change',e=>e.stopPropagation());
     let request=0,mode='recent',loaded=recentCache;
-    function mostrar(rows){
+    function mostrar(rows,trash=false){
       result.replaceChildren();
       if(!rows.length)return;
       const scroll=document.createElement('div');scroll.className='scroll';
@@ -359,20 +436,78 @@ function clienteNuvemSIGEP_() {
       for(const row of rows){
         const line=document.createElement('tr');
         const values=[partNumber(row)+' · '+shiftLabel(row),dateBR(row.ini)+' a '+dateBR(row.fim),militaryIdentity(row.respGrad,row.resp,row.respMat),new Date(row.closedAt).toLocaleString('pt-BR')];
-        for(const value of values){const td=document.createElement('td');td.textContent=value;line.append(td);}
+        for(const value of values){const td=document.createElement('td');td.textContent=value;line.append(td);}if(trash){const reason=document.createElement('small');reason.textContent='Movido por '+(row.actor||'')+' — '+(row.reason||'');line.cells[3].append(document.createElement('br'),reason);}
         const cell=document.createElement('td'),actions=document.createElement('div');actions.className='actions';
-        for(const [label,action] of [['Baixar Word',exportWord],['Consultar / PDF',preview]]){
+        for(const [label,action] of [['Word',exportWord],['PDF',preview]]){
           const b=document.createElement('button');b.type='button';b.textContent=label;
           b.onclick=async()=>{
             b.disabled=true;
-            try{const e=await rpc('lerHistorico',(row.ini||row.closedAt).slice(0,7),row.id);if(!e)throw Error('Registro não localizado.');if(live())action(copy(e.state));}
+            try{const e=await rpc('lerHistorico',row.archiveMonth||(row.ini||row.closedAt).slice(0,7),row.id);if(!e)throw Error('Registro não localizado.');if(live())action(copy(e.state));}
             catch(e){if(live())statusEl.textContent='Não foi possível abrir o registro: '+e.message;}
             finally{b.disabled=false;}
           };actions.append(b);
-        }cell.append(actions);line.append(cell);body.append(line);
+        }
+        for(const [label,action] of (trash?[['Restaurar','restaurar']]:[['Retificar','retificar'],['Reabrir','reabrir'],['Mover para lixeira','cancelar']])){
+          const b=document.createElement('button');b.type='button';b.className=action==='cancelar'?'danger':'secondary';b.textContent=label;
+          b.onclick=()=>manageHistory(row,action,b);actions.append(b);
+        }
+        cell.append(actions);line.append(cell);body.append(line);
       }
       table.append(body);scroll.append(table);result.append(scroll);
     }
+    async function manageHistory(row,action,button){
+      if(busy||closing||pendingClose)return alert('Há uma operação em andamento. Preserve os dados e tente novamente.');
+      const month=row.archiveMonth||(row.ini||row.closedAt).slice(0,7);
+      button.disabled=true;
+      try{
+        let payload=null;
+        if(action==='retificar'){
+          const e=await rpc('lerHistorico',month,row.id);if(!e)throw Error('Serviço não localizado.');
+          const corrected=await editHistoricalState(e.state);if(!corrected)return;
+          if(sigepEqual_(corrected,e.state))return alert('Nenhuma alteração foi identificada.');
+          payload={state:corrected,wordName:fileName(corrected)+'.docx',wordBase64:await toBase64(makeDoc(corrected))};
+        }
+        const actor=prompt('Identificação de quem está realizando a operação (nome / graduação):');if(actor===null)return;
+        const reason=prompt('Informe o motivo da operação:');if(reason===null)return;
+        if(!actor.trim()||!reason.trim())return alert('A identificação e a justificativa são obrigatórias.');
+        if(action==='reabrir'){
+          await sync();
+          if(!ready||blocked||conflict||!baseCloud||!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud)))throw Error('Confirme o salvamento do turno em andamento antes de reabrir.');
+        }
+        if(busy||closing)throw Error('Outra operação foi iniciada. Tente novamente.');
+        busy=true;
+        try{
+          const result=await rpc('gerirHistorico',month,row.id,action,row.gestaoVersion||0,actor,reason,newRecordId(),payload);
+          if(!result?.ok)throw Error('Alteração não confirmada.');
+          recentCache=null;
+          if(action==='reabrir'){
+            if(!result.snapshot)throw Error('Reabertura registrada, mas o turno não foi recebido. A sincronização tentará recuperar.');
+            apply(result.snapshot,'Serviço');mark(result.snapshot,result.revision);status('Serviço reaberto.','ok');
+          }else if(live()){
+            if(mode==='trash')await showTrash(0);
+            else if(mode==='search')await pesquisar(select.value,query.value.trim(),0);
+            else{loaded=recentCache=await rpc('listarRecentes');preencherMeses(loaded);mostrarRecentes(loaded);}
+          }
+        }finally{busy=false;}
+      }catch(e){if(live())statusEl.textContent='Operação não confirmada: '+e.message;else alert(e.message)}
+      finally{button.disabled=false;}
+    }
+    async function showTrash(offset){
+      if(!live())return;
+      mode='trash';const seq=++request;heading.textContent='Lixeira de serviços cancelados';statusEl.textContent='Consultando lixeira...';result.replaceChildren();
+      try{
+        const data=await rpc('listarLixeira',offset);if(!live()||seq!==request)return;
+        statusEl.textContent=data.total+' serviço(s) na lixeira. Nenhum foi excluído definitivamente.';
+        mostrar(data.rows,true);
+        if(data.total>25){
+          const controls=document.createElement('div');controls.className='actions';
+          for(const [label,next,disabled] of [['Anterior',Math.max(0,offset-25),offset===0],['Próxima',offset+25,offset+25>=data.total]]){
+            const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.disabled=disabled;b.onclick=()=>showTrash(next);controls.append(b);
+          }result.append(controls);
+        }
+      }catch(e){if(live()&&seq===request)statusEl.textContent='Não foi possível consultar a lixeira: '+e.message;}
+    }
+    $('histTrash').onclick=()=>showTrash(0);
     function preencherMeses(data){
       const current=select.value;
       select.replaceChildren();
