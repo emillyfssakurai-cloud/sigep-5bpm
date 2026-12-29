@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+<title>SIGEP 10 – Teste isolado</title><style>body{font:16px system-ui;color:#172b42;background:#eef3f7;max-width:680px;margin:30px auto;padding:16px}main{background:white;padding:24px;border-radius:12px}input{box-sizing:border-box;width:100%;padding:10px}button{padding:10px;margin:5px 2px;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style></head>
+<body><main><h1>SIGEP 10 – teste de conexão</h1><p>Somente marcadores fictícios. Não utilize o endereço do projeto operacional.</p><label>URL /exec do NOVO projeto exclusivo de teste<input id="url" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec"></label>
+<p><button id="read">Ler marcador</button><button data-marker="A">Gravar A</button><button data-marker="B">Gravar B</button><button data-marker="C">Gravar C</button></p><pre id="status" role="status">Aguardando teste.</pre></main>
+<script>
+const out=document.getElementById('status');
+let busy=false;
+async function run(marker){
+ if(busy)return;
+ const raw=document.getElementById('url').value.trim();
+ if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec(?:\?authuser=0)?$/.test(raw)){
+   out.textContent='Informe a URL /exec do projeto separado de teste.';return;
+ }
+ busy=true;document.querySelectorAll('button').forEach(b=>b.disabled=true);
+ out.textContent='Conectando...';
+ const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),20000);
+ try{
+ const opts={method:marker?'POST':'GET',credentials:'omit',redirect:'follow',cache:'no-store',signal:controller.signal};
+ if(marker){opts.headers={'Content-Type':'text/plain;charset=UTF-8'};opts.body=JSON.stringify({marker});}
+ const r=await fetch(raw,opts);
+ if(!r.ok)throw new Error('HTTP '+r.status);
+ const j=await r.json();
+ if(j.mode!=='ficticio'||j.ok!==true)throw new Error('Resposta não confirmada pelo servidor de teste');
+ if(marker&&j.data?.marker!==marker)throw new Error('Gravação não confirmada');
+ out.textContent=j.data?'Marcador: '+j.data.marker+'\nGravado em: '+j.data.savedAt:'Conexão confirmada; nenhum marcador gravado.';
+ }catch(e){out.textContent='Não confirmado: '+e.message+'. Confira a implantação e possíveis bloqueios CORS. Uma falha de resposta não prova que a gravação falhou; tente ler antes de repetir.';}
+ finally{clearTimeout(timer);busy=false;document.querySelectorAll('button').forEach(b=>b.disabled=false);}
+}
+document.getElementById('read').onclick=()=>run();
+document.querySelectorAll('[data-marker]').forEach(b=>b.onclick=()=>run(b.dataset.marker));
+</script></body></html>
