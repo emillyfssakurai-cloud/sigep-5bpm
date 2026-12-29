@@ -342,7 +342,7 @@ function clienteNuvemSIGEP_() {
     if(pendingClose&&pendingClose.key!==key(x))return warn('Os dados do encerramento pendente foram alterados. O rascunho foi preservado. Confira o conflito antes de continuar.');
     if(quiet&&!pendingClose)return;
     const draftNotice=draftPending()?'Há cadastros de pessoas ou documentos ainda não registrados. Esses rascunhos não entrarão na Parte Diária. ':'';
-    if(!pendingClose&&!confirm(draftNotice+'Encerrar este serviço? O Word e o histórico serão guardados no Drive do BPM antes de liberar o próximo serviço.'))return;
+    if(!pendingClose&&!confirm(draftNotice+'Encerrar este serviço? A Parte Diária em Word ficará disponível na aba Histórico antes de liberar o próximo serviço.'))return;
     if(!persist())return warn('Falha no armazenamento local. O formulário foi mantido.');
     closing=true;lock(true);status('Gerando Word e arquivando serviço no Drive…');
     try{
@@ -617,7 +617,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.0.2 · Ambiente de demonstração';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.0.3 · Ambiente de demonstração';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
