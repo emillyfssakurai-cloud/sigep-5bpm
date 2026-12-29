@@ -170,12 +170,12 @@ function clienteNuvemSIGEP_() {
   const direct = async (method,...args) => {
     const response = await fetch(SIGEP_GATEWAY + '/api/sigep', {
       method:'POST',headers:{'Content-Type':'application/json'},
-      credentials:'same-origin',cache:'no-store',
+      credentials:'omit',cache:'no-store',
       body:JSON.stringify({method,args}),signal:AbortSignal.timeout(65000)
     });
     if(!response.ok)throw new Error('Gateway indisponível: HTTP '+response.status);
     const reply = await response.json();
-    if(reply.ok!==true || reply.mode!=='oficial')throw new Error(reply.error||'Resposta da nuvem não confirmada.');
+    if(reply.ok!==true || reply.mode!=='piloto')throw new Error(reply.error||'Resposta da nuvem não confirmada.');
     return reply.result;
   };
   const rpc = direct;
@@ -383,7 +383,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,30000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 11.0 · Uso institucional autorizado';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 11.0 · Ambiente de demonstração';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
