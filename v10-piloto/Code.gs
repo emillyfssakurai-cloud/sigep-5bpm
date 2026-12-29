@@ -338,8 +338,9 @@ function salvarNuvem_(snapshot, revisaoEsperada) {
     garantirMensal_(p,atual);
     if(!atual.snapshot&&snapshot.history.length)throw new Error('Histórico local não migrado.');
     validarRevisao_(atual,revisaoEsperada);
+    if(atual.snapshot?.serviceId&&snapshot.serviceId!==atual.snapshot.serviceId)throw Error('Atualize a interface antes de editar este turno.');
     if (atual.snapshot && JSON.stringify(atual.snapshot.history) !== JSON.stringify(snapshot.history)) throw new Error('O histórico só pode mudar pelo encerramento.');
-    const novo = {revision:atual.revision+1,savedAt:new Date().toISOString(),snapshot:snapshot};
+    const novo = {revision:atual.revision+1,savedAt:new Date().toISOString(),snapshot:snapshot,recentOps:atual.recentOps||[]};
     json_(p[0],ESTADO_ARQ,novo);
     return {revision:novo.revision,savedAt:novo.savedAt};
   });
@@ -377,12 +378,13 @@ function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64) {
       return {revision:atual.revision,savedAt:atual.savedAt,alreadyClosed:true};
     }
     validarRevisao_(atual,revisaoEsperada);
+    if(atual.snapshot?.serviceId&&snapshot.serviceId!==entry.id)throw Error('Atualize a interface antes de encerrar este turno.');
     const ano = pasta_(p[2],data.slice(0,4));
     const mes = pasta_(ano,data.slice(5,7));
     const word = gravarImutavel_(mes,arquivoWord,Utilities.newBlob(bytes,'application/vnd.openxmlformats-officedocument.wordprocessingml.document',nomeWord));
     const copiaWord=pastaMes_(pasta_(p[3],'Historico Word'),data,true);
     gravarImutavel_(copiaWord,arquivoWord,Utilities.newBlob(bytes,'application/vnd.openxmlformats-officedocument.wordprocessingml.document',nomeWord));
-    const novo = {revision:atual.revision+1,savedAt:new Date().toISOString(),snapshot:snapshot};
+    const novo = {revision:atual.revision+1,savedAt:new Date().toISOString(),snapshot:snapshot,recentOps:atual.recentOps||[]};
     json_(p[0],ESTADO_ARQ,novo);
     arquivarRegistro_(p,entry);
     return {revision:novo.revision,savedAt:novo.savedAt,wordId:word.getId()};
@@ -396,10 +398,11 @@ function backupDiarioSIGEP_() {
     if (!atual.snapshot) { console.log('Ainda não há serviço sincronizado.'); return; }
     const dia = Utilities.formatDate(new Date(),'America/Campo_Grande','yyyy-MM-dd');
     const g=lerGestao_(p[1]),props=PropertiesService.getScriptProperties(),marca=atual.revision+':'+g.revision;
-    if(props.getProperty('SIGEP_BACKUP_INCREMENTAL_REV')===marca){console.log('Backup diário: nenhuma alteração nova.');return;}
+    const anterior=props.getProperty('SIGEP_BACKUP_INCREMENTAL_FILE');
+    if(props.getProperty('SIGEP_BACKUP_INCREMENTAL_REV')===marca&&anterior&&arquivo_(p[3],anterior)){console.log('Backup diário: nenhuma alteração nova.');return;}
     const nome = 'backup-'+dia+'-r'+atual.revision+(g.revision?'-g'+g.revision:'')+'.json';
     gravarImutavel_(p[3],nome,Utilities.newBlob(JSON.stringify({...atual,gestao:g}),'application/json',nome));
-    props.setProperty('SIGEP_BACKUP_INCREMENTAL_REV',marca);
+    props.setProperty('SIGEP_BACKUP_INCREMENTAL_REV',marca);props.setProperty('SIGEP_BACKUP_INCREMENTAL_FILE',nome);
     console.log('Backup confirmado: '+nome);
   });
 }
@@ -568,23 +571,33 @@ function guardarConflitoSIGEP_(p,atual,local,campos){
   gravarImutavel_(destino,id+'-remoto.json',Utilities.newBlob(JSON.stringify(atual),'application/json'));
   gravarImutavel_(destino,id+'-local.json',Utilities.newBlob(JSON.stringify({campos,snapshot:local}),'application/json'));
 }
+function sigepDigest_(obj){
+  const canonical=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
+  return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,Utilities.newBlob(canonical(obj),'application/json').getBytes()));
+}
 function mesclarNuvem_(base,local,revisaoBase){
   verificarConta_(false);
   validarSnapshot_(base);validarSnapshot_(local);
   if(base.archiveVersion!==2||local.archiveVersion!==2||base.history.length>1||local.history.length>1||!Number.isSafeInteger(revisaoBase)||revisaoBase<0)throw Error('Versão de sincronização inválida.');
-  const b=sigepNormalize_(base),l=sigepNormalize_(local);
+  const opid=local._sigepOp;
+  if(typeof opid!=='string'||!/^[a-zA-Z0-9-]{8,100}$/.test(opid))throw Error('Operação de sincronização sem identificação.');
+  const b=sigepNormalize_(base),l=sigepNormalize_(local);delete l._sigepOp;
+  const digest=sigepDigest_([revisaoBase,sigepContent_(b),sigepContent_(l)]);
   return exclusivo_(()=>{
     const p=pastas_(),atual=lerEstado_(p[0]);garantirMensal_(p,atual);
     if(revisaoBase>atual.revision)throw Error('Revisão de origem inválida.');
+    const ops=Array.isArray(atual.recentOps)?atual.recentOps:[],seen=ops.find(x=>x.id===opid);
+    if(seen){if(seen.digest!==digest)throw Error('Identificador de sincronização reutilizado.');return {...atual,snapshot:sigepNormalize_(atual.snapshot),alreadyApplied:true};}
+    const recentOps=[...ops,{id:opid,digest}].slice(-1024);
     if(!atual.snapshot&&(revisaoBase!==0||b.history.length))throw Error('O estado anterior não foi localizado. Preserve a cópia local.');
     const remoto=atual.snapshot?sigepNormalize_(atual.snapshot):b;
     if(revisaoBase===atual.revision&&!sigepEqual_(sigepContent_(b),sigepContent_(remoto)))throw Error('Base de sincronização divergente.');
     const m=sigepMerge_(b,l,remoto);
     if(m.epochConflict){guardarConflitoSIGEP_(p,atual,local,['turno']);return {...atual,epochConflict:true};}
     if(m.conflicts.length)guardarConflitoSIGEP_(p,atual,local,m.conflicts);
-    if(atual.snapshot&&sigepEqual_(sigepContent_(m.snapshot),sigepContent_(remoto)))return {...atual,snapshot:remoto,conflicts:m.conflicts.length};
+    if(atual.snapshot&&sigepEqual_(sigepContent_(m.snapshot),sigepContent_(remoto))){const same={...atual,recentOps};json_(p[0],ESTADO_ARQ,same);return {...same,snapshot:remoto,conflicts:m.conflicts.length};}
     const savedAt=new Date().toISOString();
-    const novo={revision:atual.revision+1,savedAt,snapshot:{...m.snapshot,savedAt,archiveVersion:2,version:1}};
+    const novo={revision:atual.revision+1,savedAt,snapshot:{...m.snapshot,savedAt,archiveVersion:2,version:1},recentOps};
     validarSnapshot_(novo.snapshot);
     json_(p[0],ESTADO_ARQ,novo);
     return {...novo,conflicts:m.conflicts.length};
@@ -705,7 +718,7 @@ function gerirHistorico_(month,id,action,expected,actor,reason,opid,payload){
       const backup=pastaGestao_(p[1],'Auditoria',true);
       gravarImutavel_(backup,opid+'-estado-anterior.json',Utilities.newBlob(JSON.stringify(atual),'application/json'));
       const snapshot=sigepNormalize_({version:1,archiveVersion:2,serviceId:opid,state:current.state,drafts:{Pessoas:null,Documentos:null},tab:'Serviço',savedAt:at,history:atual.snapshot?.history||[],reopenedFrom:{month,id}});
-      const novo={revision:atual.revision+1,savedAt:at,snapshot,pendingHistory:item};
+      const novo={revision:atual.revision+1,savedAt:at,snapshot,pendingHistory:item,recentOps:atual.recentOps||[]};
       validarSnapshot_(snapshot);
       json_(p[0],ESTADO_ARQ,novo);
       concluirGestaoPendente_(p,item);
@@ -758,7 +771,7 @@ function backupMensalSIGEP_(){
         const startedAt=new Date().toISOString();
         json_(estado,ESTADO_ARQ,atual);
         json_(hist,'gestao.json',lerGestao_(p[1]));
-        const recent=arquivo_(p[1],'recentes.json');if(recent)gravarImutavel_(hist,'recentes.json',recent.getBlob());
+        const recent=arquivo_(p[1],'recentes.json');if(recent)json_(hist,'recentes.json',JSON.parse(recent.getBlob().getDataAsString('UTF-8')));
         const data={version:1,month,startedAt,complete:false,copied:0,derivedSkipped:0,
           queue:[{src:p[1].getId(),dst:hist.getId(),token:null},{src:p[2].getId(),dst:word.getId(),token:null}]};
         json_(destino,'manifesto.json',data);return data;
