@@ -101,11 +101,56 @@ function resumoHistorico_(e) {
   const lim=(v)=>String(v||'').slice(0,250);
   return {id:e.id,closedAt:e.closedAt,ini:lim(s.ini),fim:lim(s.fim),num:lim(s.num),turno:lim(s.turno),resp:lim(s.resp),respGrad:lim(s.respGrad),respMat:lim(s.respMat)};
 }
+// Cache privado do projeto: apenas lista de meses e resumos para consultas.
+// O Drive continua sendo a fonte oficial. Nunca usar cache em validação de gravação.
+const CACHE_HIST_TTL = 120;
+const CACHE_HIST_GEN = 'SIGEP_HIST_CACHE_GENERATION';
+function chaveCacheHistorico_(pasta,tipo) {
+  const gen=PropertiesService.getScriptProperties().getProperty(CACHE_HIST_GEN)||'0';
+  return 'sigep11-hist-v1:'+pasta.getId()+':'+gen+':'+tipo;
+}
+function consultarCacheHistorico_(pasta,tipo,ler,validar) {
+  let cache=null,chave=null;
+  try {
+    cache=CacheService.getScriptCache();
+    chave=chaveCacheHistorico_(pasta,tipo);
+    const raw=cache.get(chave);
+    if(raw!==null){
+      const obj=JSON.parse(raw);
+      if(validar(obj))return obj;
+    }
+  }catch(_){/* Cache indisponível ou inválido: consultar o Drive. */}
+  const valor=ler();
+  if(cache&&chave){
+    try {
+      const raw=JSON.stringify(valor);
+      // Limite conservador: até 80 KB mesmo com caracteres UTF-8 multibyte.
+      if(raw.length<=20000)cache.put(chave,raw,CACHE_HIST_TTL);
+    }catch(_){/* Falha de cache não altera o resultado. */}
+  }
+  return valor;
+}
+function invalidarCacheHistorico_() {
+  // Chamado sob o mesmo lock das gravações, ANTES de modificar o índice.
+  // A chave muda mesmo que o CacheService esteja indisponível.
+  PropertiesService.getScriptProperties().setProperty(CACHE_HIST_GEN,Utilities.getUuid());
+}
+function indiceValido_(a) {
+  return Array.isArray(a)&&a.every(e=>e&&/^[a-zA-Z0-9-]{8,80}$/.test(e.id||'')&&typeof e.ini==='string'&&typeof e.closedAt==='string')&&new Set(a.map(e=>e.id)).size===a.length;
+}
+function lerIndiceConsulta_(mes) {
+  return consultarCacheHistorico_(mes,'indice',()=>lerIndice_(mes),indiceValido_);
+}
+function limparCacheHistoricoSIGEP() {
+  verificarConta_(true);
+  return exclusivo_(()=>{invalidarCacheHistorico_();console.log('Cache do histórico invalidado. Nenhum registro foi alterado.');});
+}
+
 function lerIndice_(mes) {
   const f=arquivo_(mes,'indice.json');
   if(!f)return [];
   const a=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
-  if(!Array.isArray(a)||a.some(e=>!e||!/^[a-zA-Z0-9-]{8,80}$/.test(e.id||''))||new Set(a.map(e=>e.id)).size!==a.length)throw new Error('Índice mensal inválido.');
+  if(!indiceValido_(a))throw new Error('Índice mensal inválido.');
   return a;
 }
 function arquivarRegistro_(p,e) {
@@ -117,6 +162,7 @@ function arquivarRegistro_(p,e) {
     if(JSON.stringify(ant)!==JSON.stringify(resumo)||!arquivo_(mes,nome))throw new Error('Histórico inconsistente.');
     return;
   }
+  invalidarCacheHistorico_();
   gravarImutavel_(mes,nome,Utilities.newBlob(texto,'application/json',nome));
   // Uma cópia independente por registro encerrado, sem repetir todo o histórico a cada dia.
   const backup=pastaMes_(pasta_(p[3],'Historico'),m,true);
@@ -148,6 +194,7 @@ function listarMeses_() {
   verificarConta_(false);
   return exclusivo_(()=>{
     const p=pastas_();garantirMensal_(p,lerEstado_(p[0]));
+    return consultarCacheHistorico_(p[1],'meses',()=>{
     const meses=[],anos=p[1].getFolders();
     while(anos.hasNext()){
       const ano=anos.next(),y=ano.getName();if(!/^\d{4}$/.test(y))continue;
@@ -155,6 +202,7 @@ function listarMeses_() {
       while(it.hasNext()){const m=it.next(),n=m.getName();if(/^(0[1-9]|1[0-2])$/.test(n)&&arquivo_(m,'indice.json'))meses.push(y+'-'+n);}
     }
     return [...new Set(meses)].sort().reverse();
+    },a=>Array.isArray(a)&&a.every(m=>typeof m==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(m)));
   });
 }
 function normalizarBusca_(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();}
@@ -163,7 +211,7 @@ function buscarHistorico_(m,q,offset) {
   if(typeof q!=='string'||q.length>150||!Number.isSafeInteger(offset)||offset<0)throw new Error('Busca inválida.');
   return exclusivo_(()=>{
     const p=pastas_();garantirMensal_(p,lerEstado_(p[0]));
-    const mes=pastaMes_(p[1],m,false),a=mes?lerIndice_(mes):[];
+    const mes=pastaMes_(p[1],m,false),a=mes?lerIndiceConsulta_(mes):[];
     const termos=normalizarBusca_(q).split(/\s+/).filter(Boolean);
     const rows=a.filter(e=>{
       const ano=e.ini.slice(0,4);
