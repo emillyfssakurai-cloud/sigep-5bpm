@@ -177,16 +177,18 @@ function validarRecentes_(d) {
     d.months.every(m=>typeof m==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(m))&&new Set(d.months).size===d.months.length;
 }
 function lerRecentes_(raiz) {
+  const gestao=lerGestao_(raiz);
   const f=arquivo_(raiz,'recentes.json');
   if(f){
     const d=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
-    if(d.version===1&&d.identidades!==2)return reconstruirRecentes_(raiz);
+    if(d.version===1&&(d.identidades!==2||(d.gestaoRevision||0)!==gestao.revision))return reconstruirRecentes_(raiz);
     if(!validarRecentes_(d))throw new Error('Índice rápido inválido. Preserve o histórico e execute reconstruirRecentesSIGEP.');
     return d;
   }
   return reconstruirRecentes_(raiz);
 }
 function reconstruirRecentes_(raiz) {
+  const gestao=lerGestao_(raiz);
   let rows=[],months=[];
   const anos=raiz.getFolders();
   while(anos.hasNext()){
@@ -195,18 +197,19 @@ function reconstruirRecentes_(raiz) {
     while(it.hasNext()){
       const mes=it.next(),n=mes.getName();
       if(!/^(0[1-9]|1[0-2])$/.test(n)||!arquivo_(mes,'indice.json'))continue;
-      const a=lerIndice_(mes);
+      const a=linhasAtivas_(lerIndice_(mes),gestao,y+'-'+n);
       if(a.length){months.push(y+'-'+n);rows=ordenarRecentes_([...rows,...a]);}
     }
   }
-  const d={version:1,identidades:2,rows,months:[...new Set(months)].sort().reverse()};
+  const d={version:1,identidades:2,gestaoRevision:gestao.revision,rows,months:[...new Set(months)].sort().reverse()};
   if(!validarRecentes_(d))throw new Error('Não foi possível reconstruir o índice rápido.');
   json_(raiz,'recentes.json',d);
   return d;
 }
 function atualizarRecentes_(raiz,e) {
-  const a=lerRecentes_(raiz),m=mesRegistro_(e),row=resumoHistorico_(e);
-  const d={version:1,identidades:2,rows:ordenarRecentes_([...a.rows.filter(x=>x.id!==row.id),row]),months:[...new Set([...a.months,m])].sort().reverse()};
+  const a=lerRecentes_(raiz),m=mesRegistro_(e),gestao=lerGestao_(raiz),row=linhaAtiva_(resumoHistorico_(e),gestao,m);
+  if(!row)return a;
+  const d={version:1,identidades:2,gestaoRevision:gestao.revision,rows:ordenarRecentes_([...a.rows.filter(x=>x.id!==row.id),row]),months:[...new Set([...a.months,m])].sort().reverse()};
   if(!validarRecentes_(d))throw new Error('Índice rápido inválido.');
   if(JSON.stringify(a)!==JSON.stringify(d))json_(raiz,'recentes.json',d);
   return d;
@@ -249,6 +252,7 @@ function arquivarRegistro_(p,e) {
   atualizarRecentes_(p[1],e);
 }
 function garantirMensal_(p,atual) {
+  if(atual.pendingHistory)concluirGestaoPendente_(p,atual.pendingHistory);
   if(!atual.snapshot)return;
   if(atual.snapshot.archiveVersion!==2||atual.snapshot.history.length>1)throw new Error('Execute migrarHistoricoMensalSIGEP no editor antes de atualizar a interface.');
   const e=atual.snapshot.history[0];
@@ -290,10 +294,10 @@ function buscarHistorico_(m,q,offset) {
   if(typeof q!=='string'||q.length>150||!Number.isSafeInteger(offset)||offset<0)throw new Error('Busca inválida.');
   return exclusivo_(()=>{
     const p=pastas_();garantirMensal_(p,lerEstado_(p[0]));
-    const meses=m?[m]:lerRecentes_(p[1]).months;
+    const gestao=lerGestao_(p[1]),meses=m?[m]:lerRecentes_(p[1]).months;
     const a=meses.flatMap(periodo=>{
       const pasta=pastaMes_(p[1],periodo,false);
-      return pasta?lerIndiceConsulta_(pasta):[];
+      return pasta?linhasAtivas_(lerIndiceConsulta_(pasta),gestao,periodo):[];
     });
     const termos=normalizarBusca_(q).split(/\s+/).filter(Boolean);
     const rows=a.filter(e=>{
@@ -316,7 +320,7 @@ function lerHistorico_(m,id) {
     const f=arquivo_(mes,id+'.json');if(!f)throw new Error('Registro histórico ausente.');
     const e=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
     if(e.id!==id||mesRegistro_(e)!==m)throw new Error('Registro histórico divergente.');
-    return e;
+    return versaoHistorica_(p[1],e,lerGestao_(p[1]),m);
   });
 }
 
@@ -466,6 +470,8 @@ function doPost(e) {
       case 'listarRecentes': if(a.length!==0)throw new Error('Argumentos inválidos.');result=listarRecentes_();break;
       case 'listarMeses': if(a.length!==0)throw new Error('Argumentos inválidos.');result=listarMeses_();break;
       case 'buscarHistorico': if(a.length!==3)throw new Error('Argumentos inválidos.');result=buscarHistorico_(...a);break;
+      case 'listarLixeira': if(a.length!==1)throw new Error('Argumentos inválidos.');result=listarLixeira_(...a);break;
+      case 'gerirHistorico': if(a.length!==8)throw new Error('Argumentos inválidos.');result=gerirHistorico_(...a);break;
       case 'lerHistorico': if(a.length!==2)throw new Error('Argumentos inválidos.');result=lerHistorico_(...a);break;
       case 'lerNuvem': if(a.length!==0)throw new Error('Argumentos inválidos.');result=lerNuvem_();break;
       case 'mesclarNuvem': if(a.length!==3)throw new Error('Argumentos inválidos.');result=mesclarNuvem_(...a);break;
@@ -577,5 +583,122 @@ function mesclarNuvem_(base,local,revisaoBase){
     validarSnapshot_(novo.snapshot);
     json_(p[0],ESTADO_ARQ,novo);
     return {...novo,conflicts:m.conflicts.length};
+  });
+}
+
+
+// Gestão reversível: os arquivos originais e o índice mensal original não são apagados.
+function lerGestao_(raiz){
+  const f=arquivo_(raiz,'gestao.json');
+  if(!f)return {version:1,revision:0,items:[]};
+  const g=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+  if(g.version!==1||!Number.isSafeInteger(g.revision)||g.revision<0||!Array.isArray(g.items)||
+     new Set(g.items.map(x=>x.id)).size!==g.items.length||g.items.some(x=>!x||!['ativo','cancelado','reaberto'].includes(x.status)||!Number.isSafeInteger(x.version)||x.version<1||!x.summary))
+    throw Error('Índice de gestão do histórico inválido. Preserve os arquivos.');
+  return g;
+}
+function itemGestao_(g,id){return g.items.find(x=>x.id===id)||null}
+function linhaAtiva_(row,g,month){
+  const item=itemGestao_(g,row.id);
+  if(!item)return row;
+  if(item.month!==month)throw Error('Mês de origem divergente.');
+  return item.status==='ativo'?{...item.summary,archiveMonth:month,gestaoVersion:item.version}:null;
+}
+function linhasAtivas_(rows,g,month){return rows.map(row=>linhaAtiva_(row,g,month)).filter(Boolean)}
+function pastaGestao_(raiz,nome,criar){
+  const root=criar?pasta_(raiz,'Gestao do historico'):pastaExistente_(raiz,'Gestao do historico');
+  return root?(criar?pasta_(root,nome):pastaExistente_(root,nome)):null;
+}
+function versaoHistorica_(raiz,original,g,month){
+  const item=itemGestao_(g,original.id);
+  if(!item||!item.currentFile)return original;
+  if(item.month!==month)throw Error('Mês de origem divergente.');
+  const folder=pastaGestao_(raiz,'Retificacoes',false),f=folder&&arquivo_(folder,item.currentFile);
+  if(!f)throw Error('Versão retificada ausente. Original preservado no Drive.');
+  const entry=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+  if(entry.id!==original.id||!entry.state)throw Error('Versão retificada inválida.');
+  return entry;
+}
+function concluirGestaoPendente_(p,item){
+  const g=lerGestao_(p[1]),ant=itemGestao_(g,item.id);
+  if(ant&&ant.version>=item.version)return;
+  if((ant?.version||0)!==item.version-1)throw Error('Revisão da gestão divergente.');
+  invalidarCacheHistorico_();
+  json_(p[1],'gestao.json',{version:1,revision:g.revision+1,items:[...g.items.filter(x=>x.id!==item.id),item]});
+  reconstruirRecentes_(p[1]);
+}
+function listarLixeira_(offset){
+  verificarConta_(false);
+  if(!Number.isSafeInteger(offset)||offset<0)throw Error('Página inválida.');
+  return exclusivo_(()=>{
+    const p=pastas_();garantirMensal_(p,lerEstado_(p[0]));
+    const g=lerGestao_(p[1]),rows=g.items.filter(x=>x.status==='cancelado').sort((a,b)=>b.at.localeCompare(a.at))
+      .map(x=>({...x.summary,archiveMonth:x.month,gestaoVersion:x.version,cancelledAt:x.at,actor:x.actor,reason:x.reason}));
+    return {rows:rows.slice(offset,offset+25),total:rows.length,offset};
+  });
+}
+function turnoLivreParaReabrir_(snapshot){
+  if(!snapshot)return true;
+  if(snapshot.drafts?.Pessoas||snapshot.drafts?.Documentos)return false;
+  const state=snapshot.state;
+  if(state.people.length||state.docs.length||state.rot.some(r=>r.status||r.obs||r.repasse))return false;
+  // Não substituir pendências já recebidas pelo próximo turno.
+  if(state.repassesRecebidos?.length)return false;
+  return Object.keys(state).filter(k=>!['people','docs','rot','repassesRecebidos'].includes(k)).every(k=>state[k]===''||state[k]===null||state[k]===undefined||state[k]===false);
+}
+function gerirHistorico_(month,id,action,expected,actor,reason,opid,payload){
+  verificarConta_(false);mesValido_(month);
+  if(!/^[a-zA-Z0-9-]{8,80}$/.test(id||'')||!/^[a-zA-Z0-9-]{8,80}$/.test(opid||'')||
+     !['cancelar','restaurar','retificar','reabrir'].includes(action)||!Number.isSafeInteger(expected)||expected<0||
+     typeof actor!=='string'||!actor.trim()||actor.length>200||typeof reason!=='string'||!reason.trim()||reason.length>2000)
+    throw Error('Informe identificação, justificativa e operação válidas.');
+  actor=actor.trim();reason=reason.trim();
+  return exclusivo_(()=>{
+    const p=pastas_(),atual=lerEstado_(p[0]);garantirMensal_(p,atual);
+    const mes=pastaMes_(p[1],month,false);
+    if(!mes||!lerIndice_(mes).some(x=>x.id===id))throw Error('Serviço não localizado.');
+    const f=arquivo_(mes,id+'.json');
+    if(!f)throw Error('Arquivo original ausente.');
+    const original=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+    if(original.id!==id||mesRegistro_(original)!==month)throw Error('Registro original divergente.');
+    const g=lerGestao_(p[1]),ant=itemGestao_(g,id),version=ant?.version||0,status=ant?.status||'ativo';
+    if(ant?.lastOp===opid)return {ok:true,status:ant.status,version:ant.version,revision:atual.revision};
+    if(version!==expected)throw Error('O histórico foi atualizado por outra sessão. Consulte novamente.');
+    if((action==='restaurar'&&status!=='cancelado')||(action!=='restaurar'&&status!=='ativo'))throw Error('Operação incompatível com a situação do serviço.');
+    if(action==='reabrir'&&!turnoLivreParaReabrir_(atual.snapshot))throw Error('Há um serviço ou pendências em andamento. Não é possível reabrir sem preservar o turno atual.');
+    const current=versaoHistorica_(p[1],original,g,month),audit=pastaGestao_(p[1],'Auditoria',true),eventName=opid+'.json';
+    const prior=arquivo_(audit,eventName);
+    const at=prior?JSON.parse(prior.getBlob().getDataAsString('UTF-8')).at:new Date().toISOString();
+    let item={id,month,status:action==='cancelar'?'cancelado':action==='reabrir'?'reaberto':'ativo',version:version+1,summary:resumoHistorico_(current),currentFile:ant?.currentFile||null,lastOp:opid,actor,reason,at};
+    if(action==='retificar'){
+      if(!payload||!payload.state||typeof payload.wordBase64!=='string'||payload.wordBase64.length>14000000||!/^[^\\/\u0000-\u001f]{1,180}\.docx$/i.test(payload.wordName||''))
+        throw Error('Documento retificado inválido.');
+      validarSnapshot_({version:1,state:payload.state,history:[]});
+      const bytes=Utilities.base64Decode(payload.wordBase64);
+      if(bytes.length<4||bytes[0]!==80||bytes[1]!==75||bytes[2]!==3||bytes[3]!==4)throw Error('Word retificado inválido.');
+      const entry={...current,state:payload.state,retifiedAt:at,retifiedBy:actor,retificationReason:reason};
+      const dest=pastaGestao_(p[1],'Retificacoes',true),name=opid+'.json';
+      gravarImutavel_(dest,name,Utilities.newBlob(JSON.stringify(entry),'application/json',name));
+      gravarImutavel_(dest,payload.wordName.slice(0,-5)+' - retificacao - '+opid+'.docx',Utilities.newBlob(bytes,'application/vnd.openxmlformats-officedocument.wordprocessingml.document'));
+      item={...item,currentFile:name,summary:resumoHistorico_(entry)};
+    }
+    if(action==='cancelar'){
+      const lixeira=pastaGestao_(p[1],'Lixeira',true);
+      gravarImutavel_(lixeira,opid+'.json',Utilities.newBlob(JSON.stringify({item,entry:current}),'application/json',opid+'.json'));
+    }
+    const evento={id,month,action,version:version+1,previousVersion:version,actor,reason,at,item};
+    gravarImutavel_(audit,eventName,Utilities.newBlob(JSON.stringify(evento),'application/json',eventName));
+    if(action==='reabrir'){
+      const backup=pastaGestao_(p[1],'Auditoria',true);
+      gravarImutavel_(backup,opid+'-estado-anterior.json',Utilities.newBlob(JSON.stringify(atual),'application/json'));
+      const snapshot=sigepNormalize_({version:1,archiveVersion:2,serviceId:opid,state:current.state,drafts:{Pessoas:null,Documentos:null},tab:'Serviço',savedAt:at,history:atual.snapshot?.history||[],reopenedFrom:{month,id}});
+      const novo={revision:atual.revision+1,savedAt:at,snapshot,pendingHistory:item};
+      validarSnapshot_(snapshot);
+      json_(p[0],ESTADO_ARQ,novo);
+      concluirGestaoPendente_(p,item);
+      return {ok:true,status:item.status,version:item.version,revision:novo.revision,snapshot};
+    }
+    concluirGestaoPendente_(p,item);
+    return {ok:true,status:item.status,version:item.version,revision:atual.revision};
   });
 }
