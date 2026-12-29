@@ -168,7 +168,7 @@ function clienteNuvemSIGEP_() {
   const copy = x => JSON.parse(JSON.stringify(x));
   const get = k => { const x = localStorage.getItem(k); return x ? JSON.parse(x) : null; };
   const put = (k,v) => localStorage.setItem(k,JSON.stringify(v));
-  const pack = () => { captureDraft(); return copy({version:1,state:s,drafts,tab,savedAt:new Date().toISOString(),history}); };
+  const pack = () => { captureDraft(); return copy({version:1,archiveVersion:2,state:s,drafts,tab,savedAt:new Date().toISOString(),history}); };
   const key = x => {
     const t=JSON.stringify([x.state,x.drafts,x.history]);
     let a=2166136261,b=5381;
@@ -220,7 +220,7 @@ function clienteNuvemSIGEP_() {
       if(conflict)throw Error('O armazenamento local não está disponível ou há conflito entre abas.');
       const hadLocal=Boolean(lastRaw),local=pack(),meta=get(META);pendingClose=get(PENDING);
       const remote=await rpc('lerNuvem');
-      if(!remote||!Number.isSafeInteger(remote.revision))throw Error('Resposta inválida da nuvem.');
+      if(!remote||remote.schema!==2||!Number.isSafeInteger(remote.revision))throw Error('Servidor mensal ainda não implantado. Preserve os dados locais.');
       if(pendingClose && remote.snapshot && remote.snapshot.history.some(h=>h.id===pendingClose.id)){
         const entry=remote.snapshot.history.find(h=>h.id===pendingClose.id);
         if(pendingClose.key!==key(local)||JSON.stringify(entry.state)!==JSON.stringify(local.state))return blockRemote(remote,'Encerramento localizado, mas os dados locais divergem.');
@@ -264,16 +264,99 @@ function clienteNuvemSIGEP_() {
     try{
       if(!pendingClose){pendingClose={id:crypto.randomUUID(),closedAt:new Date().toISOString(),key:key(x)};put(PENDING,pendingClose);}
       const entry={id:pendingClose.id,closedAt:pendingClose.closedAt,state:copy(x.state)};
-      const next={version:1,state:PassagemSIGEP.proximo(x.state),drafts:{Pessoas:null,Documentos:null},tab:'Histórico',savedAt:pendingClose.closedAt,history:[...x.history,entry]};
+      const next={version:1,archiveVersion:2,state:PassagemSIGEP.proximo(x.state),drafts:{Pessoas:null,Documentos:null},tab:'Histórico',savedAt:pendingClose.closedAt,history:[entry]};
       const name=fileName(x.state)+'.docx',word=await toBase64(makeDoc(x.state));
       await rpc('encerrarNuvem',next,rev,entry.id,name,word);
       const remote=await rpc('lerNuvem');
-      if(!remote.snapshot||!remote.snapshot.history.some(h=>h.id===entry.id&&JSON.stringify(h.state)===JSON.stringify(entry.state)))throw Error('O encerramento ainda não foi confirmado.');
+      const arquivado=await rpc('lerHistorico',entry.state.ini.slice(0,7),entry.id);
+      if(!remote.snapshot||!arquivado||JSON.stringify(arquivado.state)!==JSON.stringify(entry.state))throw Error('O encerramento ainda não foi confirmado.');
       apply(remote.snapshot);mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;
       status('Serviço encerrado. Histórico e Word confirmados no Drive do BPM.','ok');$('feedback').textContent='Serviço arquivado. Formulário disponível para o próximo turno.';
     }catch(e){ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
     finally{closing=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}}
   }
+
+  // Histórico sob demanda; nunca mistura os resultados pesquisados com o rascunho sincronizado.
+  let histMonth='',histQuery='',histOffset=0,histGeneration=0;
+  historyPanel=function(){
+    return panel('Histórico de serviços encerrados',
+      '<p>Selecione o mês e pesquise pelo número da parte, data, nome ou matrícula do responsável.</p>'+
+      '<form id="histForm" class="fields"><label>Mês de referência<select id="histMonth" aria-label="Mês de referência"></select></label>'+
+      '<label>Buscar no histórico<input type="search" id="histQuery" maxlength="150" autocomplete="off" placeholder="Ex.: 001/2026, nome ou data"></label>'+
+      '<div class="actions"><button type="submit">Buscar</button><button type="button" class="secondary" id="histClear">Limpar</button></div></form>'+
+      '<p id="histStatus" role="status" aria-live="polite">Consultando histórico...</p><div id="histResults"></div>'+
+      '<div class="actions"><button type="button" onclick="go(\'Serviço\')">Preencher próximo serviço</button></div>');
+  };
+  const renderAntesHistorico=render;
+  render=function(){
+    renderAntesHistorico();
+    const generation=++histGeneration;
+    if(tab==='Histórico')iniciarHistorico(generation).catch(e=>{
+      if(generation===histGeneration&&$('histStatus'))$('histStatus').textContent='Não foi possível consultar: '+e.message;
+    });
+  };
+  async function iniciarHistorico(generation){
+    const select=$('histMonth'),query=$('histQuery'),form=$('histForm'),statusEl=$('histStatus'),result=$('histResults');
+    if(!select||!query||!form||!result)return;
+    const live=()=>generation===histGeneration&&tab==='Histórico'&&$('histResults')===result;
+    query.value=histQuery;
+    // Os filtros não são campos de serviço e não acionam o salvamento do rascunho.
+    form.addEventListener('input',e=>e.stopPropagation());
+    form.addEventListener('change',e=>e.stopPropagation());
+    let request=0;
+    async function pesquisar(offset){
+      if(!live()||!histMonth)return;
+      const seq=++request;statusEl.textContent='Buscando...';result.replaceChildren();
+      try{
+        const data=await rpc('buscarHistorico',histMonth,histQuery,offset);
+        if(!live()||seq!==request)return;
+        histOffset=offset;
+        statusEl.textContent=data.total+' serviço(s) encontrado(s).'+(data.total?' Exibindo '+(offset+1)+'–'+(offset+data.rows.length)+'.':'');
+        if(data.rows.length){
+          const scroll=document.createElement('div');scroll.className='scroll';
+          const table=document.createElement('table'),head=document.createElement('thead'),tr=document.createElement('tr');
+          for(const title of ['Parte / turno','Período','Responsável','Encerramento','Documentos']){
+            const th=document.createElement('th');th.textContent=title;tr.append(th);
+          }
+          head.append(tr);table.append(head);
+          const body=document.createElement('tbody'),month=histMonth;
+          for(const row of data.rows){
+            const line=document.createElement('tr');
+            const values=[partNumber(row)+' · '+shiftLabel(row),dateBR(row.ini)+' a '+dateBR(row.fim),militaryIdentity(row.respGrad,row.resp,row.respMat),new Date(row.closedAt).toLocaleString('pt-BR')];
+            for(const value of values){const td=document.createElement('td');td.textContent=value;line.append(td);}
+            const cell=document.createElement('td'),actions=document.createElement('div');actions.className='actions';
+            for(const [label,action] of [['Baixar Word',exportWord],['Consultar / PDF',preview]]){
+              const b=document.createElement('button');b.type='button';b.textContent=label;
+              b.onclick=async()=>{
+                b.disabled=true;
+                try{const e=await rpc('lerHistorico',month,row.id);if(!e)throw Error('Registro não localizado.');if(live())action(copy(e.state));}
+                catch(e){if(live())statusEl.textContent='Não foi possível abrir o registro: '+e.message;}
+                finally{b.disabled=false;}
+              };actions.append(b);
+            }cell.append(actions);line.append(cell);body.append(line);
+          }
+          table.append(body);scroll.append(table);result.append(scroll);
+        }
+        const controls=document.createElement('div');controls.className='actions';
+        for(const [label,next,disabled] of [['Anterior',Math.max(0,offset-25),offset===0],['Próxima',offset+25,offset+25>=data.total]]){
+          const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=label;b.disabled=disabled;b.onclick=()=>pesquisar(next);controls.append(b);
+        }
+        if(data.total>25)result.append(controls);
+      }catch(e){if(live()&&seq===request)statusEl.textContent='Falha na consulta: '+e.message;}
+    }
+    form.onsubmit=e=>{e.preventDefault();e.stopPropagation();histMonth=select.value;histQuery=query.value.trim();pesquisar(0);};
+    select.onchange=()=>{histMonth=select.value;histQuery=query.value.trim();pesquisar(0);};
+    $('histClear').onclick=()=>{query.value='';histQuery='';pesquisar(0);};
+    const months=await rpc('listarMeses');
+    if(!live())return;
+    if(!months.length){statusEl.textContent='Nenhum serviço encerrado.';select.disabled=true;return;}
+    const nomes=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+    for(const month of months){const op=document.createElement('option');op.value=month;op.textContent=nomes[Number(month.slice(5))-1]+' / '+month.slice(0,4);select.append(op);}
+    if(!months.includes(histMonth)){histMonth=months[0];histOffset=0;}
+    select.value=histMonth;
+    await pesquisar(histOffset);
+  }
+
   newShift=closeCloud;
   $('cloudRestore').onclick=async()=>{
     if(!remoteCandidate||!remoteCandidate.snapshot||!confirm('Recuperar a versão do Drive substituirá o rascunho atual. Uma cópia de recuperação será preservada automaticamente neste navegador.'))return;
@@ -288,7 +371,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,30000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 10.0 experimental · SOMENTE DADOS FICTÍCIOS';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 10.1 experimental · SOMENTE DADOS FICTÍCIOS';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
