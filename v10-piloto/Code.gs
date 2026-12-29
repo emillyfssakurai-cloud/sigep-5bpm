@@ -708,7 +708,7 @@ function gerirHistorico_(month,id,action,expected,actor,reason,opid,payload){
     const evento={id,month,action,version:version+1,previousVersion:version,actor,reason,at,item};
     gravarImutavel_(audit,eventName,Utilities.newBlob(JSON.stringify(evento),'application/json',eventName));
     const backupGestao=pasta_(p[3],'Gestao');
-    gravarImutavel_(backupGestao,eventName,Utilities.newBlob(JSON.stringify(evento),'application/json',eventName));
+    gravarImutavel_(backupGestao,'evento-'+eventName,Utilities.newBlob(JSON.stringify(evento),'application/json'));
     if(action==='retificar'){
       const versao=pastaGestao_(p[1],'Retificacoes',false),jsonFile=arquivo_(versao,item.currentFile),wordName=payload.wordName.slice(0,-5)+' - retificacao - '+opid+'.docx';
       gravarImutavel_(backupGestao,item.currentFile,jsonFile.getBlob());
