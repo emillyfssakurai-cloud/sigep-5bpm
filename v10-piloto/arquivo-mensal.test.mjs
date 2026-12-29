@@ -2,23 +2,24 @@ import {readFileSync} from 'node:fs';
 
 function testarArquivoMensal(source){
   const cp=x=>JSON.parse(JSON.stringify(x)),assert=(c,m)=>{if(!c)throw Error(m)},report=[];
-  const iter=a=>{let i=0;return {hasNext:()=>i<a.length,next:()=>a[i++]}};
+  const continuations=new Map();let calendarDay='2026-12-29',tokenNumber=0;
+  const iter=a=>{let i=0;return {hasNext:()=>i<a.length,next:()=>a[i++],getContinuationToken:()=>{const token='token-'+(++tokenNumber);continuations.set(token,a.slice(i));return token}}};
   let seq=0,locked=false,failIndex=false;
   const folders=new Map(),triggers=[],cacheMap=new Map();
   let cacheHit=0,cacheFail=false,cacheClock=0,indexReads=0;
   const cache={get:k=>{if(cacheFail)throw Error('Cache indisponível');const e=cacheMap.get(k);if(e&&e.until>cacheClock){cacheHit++;return e.raw}return null},put:(k,raw,ttl)=>{if(cacheFail)throw Error('Cache indisponível');assert(ttl===120,'TTL');cacheMap.set(k,{raw,until:cacheClock+ttl});}};
   function blob(data,mime,name){const bytes=typeof data==='string'?Array.from(data,ch=>ch.charCodeAt(0)):Array.from(data);return {getBytes:()=>bytes.slice(),getDataAsString:()=>bytes.map(n=>String.fromCharCode(n)).join(''),setName:n=>blob(bytes,mime,n),getName:()=>name,mime};}
   function folder(name,parent=null){
-    const fs=[],ds=[],id='folder'+(++seq);
-    const o={getName:()=>name,getId:()=>id,getUrl:()=>id,getParents:()=>iter(parent?[parent]:[]),getFoldersByName:n=>iter(ds.filter(x=>x.getName()===n)),getFolders:()=>iter(ds),getFilesByName:n=>iter(fs.filter(x=>x.getName()===n)),getFiles:()=>iter(fs),createFolder:n=>{const d=folder(n,o);ds.push(d);return d},createFile:(n,d,m)=>{
+    const fs=[],ds=[],id='folder'+(++seq);let trashed=false;
+    const o={getName:()=>name,getId:()=>id,getUrl:()=>id,getParents:()=>iter(parent?[parent]:[]),getFoldersByName:n=>iter(ds.filter(x=>!x.isTrashed()&&x.getName()===n)),getFolders:()=>iter(ds.filter(x=>!x.isTrashed())),getFilesByName:n=>iter(fs.filter(x=>!x.isTrashed()&&x.getName()===n)),getFiles:()=>iter(fs.filter(x=>!x.isTrashed())),isTrashed:()=>trashed,setTrashed:v=>{trashed=v},createFolder:n=>{const d=folder(n,o);ds.push(d);return d},createFile:(n,d,m)=>{
       if(failIndex&&n==='indice.json')throw Error('FALHA INJETADA');
-      let b=typeof n==='string'?blob(d,m,n):n;const fid='file'+(++seq);
-      const f={getName:()=>b.getName(),getId:()=>fid,getBlob:()=>{if(b.getName()==='indice.json')indexReads++;return b},setContent:s=>{if(failIndex&&b.getName()==='indice.json')throw Error('FALHA INJETADA');b=blob(s,b.mime,b.getName());return f},getLastUpdated:()=>new Date()};fs.push(f);return f;
+      let b=typeof n==='string'?blob(d,m,n):n;const fid='file'+(++seq);let deleted=false,created=new Date(Date.now()-1000),updated=created;
+      const f={getName:()=>b.getName(),getId:()=>fid,getBlob:()=>{if(b.getName()==='indice.json')indexReads++;return b},setContent:s=>{if(failIndex&&b.getName()==='indice.json')throw Error('FALHA INJETADA');b=blob(s,b.mime,b.getName());return f},getLastUpdated:()=>updated,getDateCreated:()=>created,setMockDate:v=>{updated=v;created=v},isTrashed:()=>deleted,setTrashed:v=>{deleted=v},makeCopy:(name,dest)=>dest.createFile(b.setName(name))};fs.push(f);return f;
     }};folders.set(id,o);return o;
   }
   const root=folder('TESTE SIGEP 10'),props=new Map([['SIGEP_TEST_FOLDER_ID',root.getId()],['SIGEP_OWNER_EMAIL','teste@example.invalid']]);
-  const env={CacheService:{getScriptCache:()=>cache},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v)})},Session:{getEffectiveUser:()=>({getEmail:()=>'teste@example.invalid'}),getActiveUser:()=>({getEmail:()=>'teste@example.invalid'})},DriveApp:{getFolderById:id=>folders.get(id)},LockService:{getScriptLock:()=>({waitLock:()=>{if(locked)throw Error('lock ocupado');locked=true},releaseLock:()=>{locked=false}})},Utilities:{newBlob:blob,base64Decode:s=>s.split(',').map(Number),base64Encode:x=>JSON.stringify(x),computeDigest:(_a,b)=>b,DigestAlgorithm:{SHA_256:'simulado'},formatDate:()=>'2026-12-29',getUuid:()=>String(++seq)},ScriptApp:{getProjectTriggers:()=>triggers},console:{log:()=>{}}};
-  const api=new Function(...Object.keys(env),source+'\nreturn {configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_,listarRecentes_,reconstruirRecentesSIGEP,limparCacheHistoricoSIGEP,consultarCacheHistorico_};')(...Object.values(env));
+  const env={CacheService:{getScriptCache:()=>cache},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},Session:{getEffectiveUser:()=>({getEmail:()=>'teste@example.invalid'}),getActiveUser:()=>({getEmail:()=>'teste@example.invalid'})},DriveApp:{getFolderById:id=>folders.get(id),continueFileIterator:token=>iter(continuations.get(token)||[])},LockService:{getScriptLock:()=>({waitLock:()=>{if(locked)throw Error('lock ocupado');locked=true},releaseLock:()=>{locked=false}})},Utilities:{newBlob:blob,base64Decode:s=>s.split(',').map(Number),base64Encode:x=>JSON.stringify(x),computeDigest:(_a,b)=>b,DigestAlgorithm:{SHA_256:'simulado'},formatDate:()=>calendarDay,getUuid:()=>String(++seq)},ScriptApp:{getProjectTriggers:()=>triggers.slice(),deleteTrigger:t=>{const i=triggers.indexOf(t);if(i>=0)triggers.splice(i,1)},WeekDay:{SUNDAY:'SUNDAY'},newTrigger:name=>{const item={getHandlerFunction:()=>name};const b={timeBased:()=>b,everyDays:n=>{item.days=n;return b},atHour:h=>{item.hour=h;return b},inTimezone:z=>{item.zone=z;return b},onWeekDay:d=>{item.weekday=d;return b},create:()=>{triggers.push(item);return item}};return b}},console:{log:()=>{}}};
+  const api=new Function(...Object.keys(env),source+'\nreturn {configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_,listarRecentes_,reconstruirRecentesSIGEP,limparCacheHistoricoSIGEP,consultarCacheHistorico_,mesclarNuvem_,gerirHistorico_,listarLixeira_,lerGestao_,pastaGestao_,backupMensalSIGEP_,limpezaSIGEP_,ativarBackupsSIGEP12,sigepNormalize_};')(...Object.values(env));
   api.configurarSIGEP();const p=api.pastas_();
   const state=(date,num,resp='Militar Fictício')=>({ini:date,fim:date,num:String(num),turno:'1',resp,respGrad:'Sd PM',respMat:'000'+num,people:[],docs:[],rot:[],observacao:'FICTÍCIO'});
   const entry=(date,num,resp)=>({id:'teste-id-'+num,closedAt:date+'T21:00:00Z',state:state(date,num,resp)});
@@ -172,6 +173,85 @@ function testarArquivoMensal(source){
     assert(api.lerHistorico_('2027-04',e.id).state.ini==='','data fictícia');
     assert(api.listarRecentes_().rows[0].id===e.id,'ausente dos recentes');
   });
+
+  run('Mesclagem real do servidor: dois dispositivos, campos e documentos distintos',()=>{
+    const n=api.lerNuvem_(),base=api.sigepNormalize_(n.snapshot),l=cp(base),r=cp(base);
+    l.state.resp='Sessao A';l.state.docs.push({_sigepId:'doc-aaaa',protocolo:'1'});l._sigepOp='operacao-aaaa';
+    r.state.observacao='Sessao B';r.state.docs.push({_sigepId:'doc-bbbb',protocolo:'2'});r._sigepOp='operacao-bbbb';
+    api.mesclarNuvem_(base,l,n.revision);const merged=api.mesclarNuvem_(base,r,n.revision);
+    assert(merged.snapshot.state.resp==='Sessao A'&&merged.snapshot.state.observacao==='Sessao B','campos perdidos');
+    assert(merged.snapshot.state.docs.length===2,'cadastro independente perdido');
+  });
+  run('Conflito no mesmo campo preserva as versões e não reaplica tentativa confirmada',()=>{
+    const n=api.lerNuvem_(),base=api.sigepNormalize_(n.snapshot),l=cp(base),r=cp(base);
+    l.state.resp='Primeira';l._sigepOp='operacao-cccc';r.state.resp='Ultima';r._sigepOp='operacao-dddd';
+    api.mesclarNuvem_(base,l,n.revision);const last=api.mesclarNuvem_(base,r,n.revision);
+    assert(last.snapshot.state.resp==='Ultima'&&last.conflicts===1,'ultima alteracao');
+    const replay=api.mesclarNuvem_(base,l,n.revision);
+    assert(replay.alreadyApplied&&replay.snapshot.state.resp==='Ultima'&&replay.revision===last.revision,'tentativa antiga reaplicada');
+    const folders=p[3].getFoldersByName('Conflitos');assert(folders.hasNext(),'backup de conflito ausente');
+    const files=folders.next().getFiles();let count=0;while(files.hasNext()){files.next();count++}assert(count===2,'versoes nao preservadas');
+  });
+  run('Mover para lixeira não apaga original, não reaparece e restauração funciona',()=>{
+    const row=api.listarRecentes_().rows[0],m=(row.ini||row.closedAt).slice(0,7),original=api.lerHistorico_(m,row.id);
+    const done=api.gerirHistorico_(m,row.id,'cancelar',0,'Militar ficticio','Teste de retirada','operacao-lixeira',null);
+    assert(done.status==='cancelado'&&api.listarLixeira_(0).total===1,'lixeira ausente');
+    assert(!api.listarRecentes_().rows.some(x=>x.id===row.id),'cancelado reapareceu');
+    assert(!api.buscarHistorico_(m,'',0).rows.some(x=>x.id===row.id),'cancelado na busca');
+    assert(JSON.stringify(api.lerHistorico_(m,row.id))===JSON.stringify(original),'original modificado');
+    api.gerirHistorico_(m,row.id,'restaurar',1,'Militar ficticio','Teste de restauracao','operacao-restaura',null);
+    assert(api.listarLixeira_(0).total===0&&api.listarRecentes_().rows.some(x=>x.id===row.id),'restauração falhou');
+  });
+  run('Retificação mantém JSON original e cria nova versão pesquisável',()=>{
+    const original=api.lerHistorico_('2026-11',a.id),corrected=cp(original.state);corrected.resp='Nome retificado teste';
+    api.gerirHistorico_('2026-11',a.id,'retificar',0,'Militar ficticio','Correcao','operacao-retifica',{state:corrected,wordName:'Retificada.docx',wordBase64:'80,75,3,4,1'});
+    const active=api.lerHistorico_('2026-11',a.id),raw=api.arquivo_(api.pastaMes_(p[1],'2026-11',false),a.id+'.json');
+    assert(active.state.resp==='Nome retificado teste','versão não atualizada');
+    assert(JSON.parse(raw.getBlob().getDataAsString()).state.resp===original.state.resp,'original alterado');
+    assert(api.buscarHistorico_('','nome retificado teste',0).total===1,'versão não pesquisável');
+    const versoes=api.pastaGestao_(p[1],'Retificacoes',false);
+    assert(api.arquivo_(versoes,'operacao-retifica.json')&&api.arquivo_(versoes,'Retificada - retificacao - operacao-retifica.docx'),'versões não guardadas');
+  });
+  run('Reabrir rejeita serviço em andamento e preserva original quando turno livre',()=>{
+    let refused=false;try{api.gerirHistorico_('2026-11',a.id,'reabrir',1,'Militar','Teste','operacao-reabrir1',null)}catch(e){refused=/andamento/.test(e.message)}
+    assert(refused,'serviço ocupado sobrescrito');
+    const n=api.lerNuvem_(),next=cp(n.snapshot);next.state={ini:'',fim:'',num:'',turno:'',resp:'',respGrad:'',respMat:'',people:[],docs:[],rot:[],observacao:''};
+    api.salvarNuvem_(next,n.revision);
+    const reopened=api.gerirHistorico_('2026-11',a.id,'reabrir',1,'Militar','Teste','operacao-reabrir2',null);
+    assert(reopened.snapshot.state.resp==='Nome retificado teste','reabertura incorreta');
+    assert(!api.buscarHistorico_('2026-11','',0).rows.some(x=>x.id===a.id),'reaberto ainda no histórico ativo');
+    assert(api.lerHistorico_('2026-11',a.id).id===a.id,'histórico original perdido');
+    const stale=cp(next);stale.state.resp='Edicao de turno antigo';stale._sigepOp='operacao-stale';
+    const response=api.mesclarNuvem_(next,stale,n.revision+1);
+    assert(response.epochConflict&&api.lerNuvem_().snapshot.serviceId===reopened.snapshot.serviceId,'mistura de turnos');
+  });
+  run('Backup incremental não duplica estado sem alterações',()=>{
+    api.backupDiarioSIGEP_();const before=props.get('SIGEP_BACKUP_INCREMENTAL_FILE');api.backupDiarioSIGEP_();
+    assert(before&&before===props.get('SIGEP_BACKUP_INCREMENTAL_FILE')&&api.arquivo_(p[3],before),'backup incremental');
+  });
+  run('Backup mensal copia arquivos originais e retomada de lote',()=>{
+    calendarDay='2027-01-01';
+    for(let i=0;i<12;i++)api.backupMensalSIGEP_();
+    const root=p[3].getFoldersByName('Mensais').next(),month=root.getFoldersByName('2027-01').next();
+    const manifest=JSON.parse(api.arquivo_(month,'manifesto.json').getBlob().getDataAsString());
+    assert(manifest.complete&&manifest.copied>0,'backup mensal não concluído');
+    const historyFolder=month.getFoldersByName('02 – Histórico de serviços encerrados').next(),nov=api.pastaMes_(historyFolder,'2026-11',false);
+    assert(api.arquivo_(nov,a.id+'.json')&&api.arquivo_(historyFolder,'gestao.json'),'histórico mensal não copiado');
+  });
+  run('Limpeza remove somente cópias vencidas, preserva originais e a última diária',()=>{
+    const old=p[3].createFile('backup-2020-01-01-r1.json','{}','application/json');old.setMockDate(new Date(Date.now()-60*86400000));
+    const permanent=p[3].createFile('pre-migracao-r10.json','{}','application/json');permanent.setMockDate(new Date(Date.now()-90*86400000));
+    api.limpezaSIGEP_();
+    assert(old.isTrashed()&&!permanent.isTrashed(),'limpeza atingiu arquivo permanente');
+    assert(api.arquivo_(p[3],props.get('SIGEP_BACKUP_INCREMENTAL_FILE')),'última diária removida');
+    assert(api.lerHistorico_('2026-11',a.id).id===a.id,'original removido');
+  });
+  run('Gatilhos silenciosos: 03h diário, 04h mensal retomável e 05h domingo',()=>{
+    api.ativarBackupsSIGEP12();api.ativarBackupsSIGEP12();
+    assert(triggers.length===3,'gatilhos duplicados');
+    assert(triggers.map(t=>t.hour).join(',')==='3,4,5'&&triggers[2].weekday==='SUNDAY'&&triggers.every(t=>t.zone==='America/Campo_Grande'),'agenda incorreta');
+  });
+
   return report;
 }
 
