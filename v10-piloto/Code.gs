@@ -74,16 +74,134 @@ function validarSnapshot_(x) {
 function validarRevisao_(atual, esperada) {
   if (!Number.isSafeInteger(esperada) || atual.revision !== esperada) throw new Error('CONFLITO: outra sessão salvou dados. Não sobrescreva; recupere a versão remota.');
 }
+
+function mesValido_(m) {
+  if(typeof m!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(m))throw new Error('Mês inválido.');
+  return m;
+}
+function mesRegistro_(e) {
+  const d=String(e.state.ini||'');
+  if(!/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(d))throw new Error('Data do histórico inválida.');
+  return mesValido_(d.slice(0,7));
+}
+function pastaExistente_(pai,nome) {
+  const it=pai.getFoldersByName(nome);
+  if(!it.hasNext())return null;
+  const p=it.next();
+  if(it.hasNext())throw new Error('Pastas duplicadas: '+nome);
+  return p;
+}
+function pastaMes_(pai,m,criar) {
+  mesValido_(m);
+  const ano=criar?pasta_(pai,m.slice(0,4)):pastaExistente_(pai,m.slice(0,4));
+  return ano?(criar?pasta_(ano,m.slice(5)):pastaExistente_(ano,m.slice(5))):null;
+}
+function resumoHistorico_(e) {
+  const s=e.state;
+  const lim=(v)=>String(v||'').slice(0,250);
+  return {id:e.id,closedAt:e.closedAt,ini:lim(s.ini),fim:lim(s.fim),num:lim(s.num),turno:lim(s.turno),resp:lim(s.resp),respGrad:lim(s.respGrad),respMat:lim(s.respMat)};
+}
+function lerIndice_(mes) {
+  const f=arquivo_(mes,'indice.json');
+  if(!f)return [];
+  const a=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+  if(!Array.isArray(a)||a.some(e=>!e||!/^[a-zA-Z0-9-]{8,80}$/.test(e.id||''))||new Set(a.map(e=>e.id)).size!==a.length)throw new Error('Índice mensal inválido.');
+  return a;
+}
+function arquivarRegistro_(p,e) {
+  validarSnapshot_({version:1,state:e.state,history:[e]});
+  const m=mesRegistro_(e),mes=pastaMes_(p[1],m,true),indice=lerIndice_(mes);
+  const resumo=resumoHistorico_(e),ant=indice.find(x=>x.id===e.id);
+  const nome=e.id+'.json',texto=JSON.stringify(e);
+  if(ant){
+    if(JSON.stringify(ant)!==JSON.stringify(resumo)||!arquivo_(mes,nome))throw new Error('Histórico inconsistente.');
+    return;
+  }
+  gravarImutavel_(mes,nome,Utilities.newBlob(texto,'application/json',nome));
+  // Uma cópia independente por registro encerrado, sem repetir todo o histórico a cada dia.
+  const backup=pastaMes_(pasta_(p[3],'Historico'),m,true);
+  gravarImutavel_(backup,nome,Utilities.newBlob(texto,'application/json',nome));
+  json_(mes,'indice.json',[...indice,resumo]);
+}
+function garantirMensal_(p,atual) {
+  if(!atual.snapshot)return;
+  if(atual.snapshot.archiveVersion!==2||atual.snapshot.history.length>1)throw new Error('Execute migrarHistoricoMensalSIGEP no editor antes de atualizar a interface.');
+  const e=atual.snapshot.history[0];
+  if(e)arquivarRegistro_(p,e);
+}
+function migrarHistoricoMensalSIGEP() {
+  verificarConta_(true);
+  return exclusivo_(()=>{
+    const p=pastas_(),a=lerEstado_(p[0]);
+    if(!a.snapshot){console.log('Sem registros anteriores. Histórico mensal pronto.');return;}
+    if(a.snapshot.archiveVersion===2){garantirMensal_(p,a);console.log('Migração já concluída.');return;}
+    const nome='pre-migracao-r'+a.revision+'.json';
+    gravarImutavel_(p[3],nome,Utilities.newBlob(JSON.stringify(a),'application/json',nome));
+    // Preserva todos os arquivos antigos e a cópia completa anterior à migração.
+    for(const e of a.snapshot.history)arquivarRegistro_(p,e);
+    const snapshot={...a.snapshot,archiveVersion:2,history:a.snapshot.history.slice(-1)};
+    json_(p[0],ESTADO_ARQ,{revision:a.revision+1,savedAt:new Date().toISOString(),snapshot});
+    console.log('Migração concluída: '+a.snapshot.history.length+' registro(s). Cópia original preservada.');
+  });
+}
+function listarMeses_() {
+  verificarConta_(false);
+  return exclusivo_(()=>{
+    const p=pastas_();garantirMensal_(p,lerEstado_(p[0]));
+    const meses=[],anos=p[1].getFolders();
+    while(anos.hasNext()){
+      const ano=anos.next(),y=ano.getName();if(!/^\d{4}$/.test(y))continue;
+      const it=ano.getFolders();
+      while(it.hasNext()){const m=it.next(),n=m.getName();if(/^(0[1-9]|1[0-2])$/.test(n)&&arquivo_(m,'indice.json'))meses.push(y+'-'+n);}
+    }
+    return [...new Set(meses)].sort().reverse();
+  });
+}
+function normalizarBusca_(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();}
+function buscarHistorico_(m,q,offset) {
+  verificarConta_(false);mesValido_(m);
+  if(typeof q!=='string'||q.length>150||!Number.isSafeInteger(offset)||offset<0)throw new Error('Busca inválida.');
+  return exclusivo_(()=>{
+    const p=pastas_();garantirMensal_(p,lerEstado_(p[0]));
+    const mes=pastaMes_(p[1],m,false),a=mes?lerIndice_(mes):[];
+    const termos=normalizarBusca_(q).split(/\s+/).filter(Boolean);
+    const rows=a.filter(e=>{
+      const ano=e.ini.slice(0,4);
+      const data=v=>String(v||'').split('-').reverse().join('/');
+      const parte=String(e.num||'').replace(/\s*[/_-]\s*\d{4}$/,'')+'/'+ano;
+      const hay=normalizarBusca_([parte,e.num,e.resp,e.respGrad,e.respMat,e.ini,e.fim,data(e.ini),data(e.fim)].join(' '));
+      return termos.every(t=>hay.includes(t));
+    }).sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))||b.id.localeCompare(a.id));
+    return {rows:rows.slice(offset,offset+25),total:rows.length,offset};
+  });
+}
+function lerHistorico_(m,id) {
+  verificarConta_(false);mesValido_(m);
+  if(typeof id!=='string'||!/^[a-zA-Z0-9-]{8,80}$/.test(id))throw new Error('Identificador inválido.');
+  return exclusivo_(()=>{
+    const p=pastas_();garantirMensal_(p,lerEstado_(p[0]));
+    const mes=pastaMes_(p[1],m,false);
+    if(!mes||!lerIndice_(mes).some(x=>x.id===id))return null;
+    const f=arquivo_(mes,id+'.json');if(!f)throw new Error('Registro histórico ausente.');
+    const e=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+    if(e.id!==id||mesRegistro_(e)!==m)throw new Error('Registro histórico divergente.');
+    return e;
+  });
+}
+
 function lerNuvem_() {
   verificarConta_(false);
-  return exclusivo_(() => lerEstado_(pastas_()[0]));
+  return exclusivo_(() => { const p=pastas_(),a=lerEstado_(p[0]);garantirMensal_(p,a);return {...a,schema:2}; });
 }
 function salvarNuvem_(snapshot, revisaoEsperada) {
   verificarConta_(false);
   validarSnapshot_(snapshot);
+  if(snapshot.archiveVersion!==2||snapshot.history.length>1)throw new Error('Atualize o SIGEP para a versão mensal.');
   return exclusivo_(() => {
     const p = pastas_();
     const atual = lerEstado_(p[0]);
+    garantirMensal_(p,atual);
+    if(!atual.snapshot&&snapshot.history.length)throw new Error('Histórico local não migrado.');
     validarRevisao_(atual,revisaoEsperada);
     if (atual.snapshot && JSON.stringify(atual.snapshot.history) !== JSON.stringify(snapshot.history)) throw new Error('O histórico só pode mudar pelo encerramento.');
     const novo = {revision:atual.revision+1,savedAt:new Date().toISOString(),snapshot:snapshot};
@@ -103,6 +221,7 @@ function gravarImutavel_(pasta,nome,blob) {
 function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64) {
   verificarConta_(false);
   validarSnapshot_(snapshot);
+  if(snapshot.archiveVersion!==2||snapshot.history.length!==1)throw new Error('Atualize o SIGEP para a versão mensal.');
   if (!/^[a-zA-Z0-9-]{8,80}$/.test(id || '') || !/^[^\\/\u0000-\u001f]{1,180}\.docx$/i.test(nomeWord || '')) throw new Error('Identificação do documento inválida.');
   if (typeof wordBase64 !== 'string' || wordBase64.length > 14000000) throw new Error('Documento inválido ou muito grande.');
   const bytes = Utilities.base64Decode(wordBase64);
@@ -114,19 +233,20 @@ function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64) {
   return exclusivo_(() => {
     const p = pastas_();
     const atual = lerEstado_(p[0]);
-    if (atual.snapshot && atual.snapshot.history.some(e=>e.id===id)) {
-      const anterior = atual.snapshot.history.find(e=>e.id===id);
-      if (JSON.stringify(anterior) !== JSON.stringify(entry)) throw new Error('Identificador já utilizado por outro serviço.');
+    garantirMensal_(p,atual);
+    const mesAnterior=pastaMes_(p[1],mesRegistro_(entry),false);
+    if(mesAnterior&&lerIndice_(mesAnterior).some(x=>x.id===id)){
+      const f=arquivo_(mesAnterior,id+'.json');
+      if(!f||JSON.stringify(JSON.parse(f.getBlob().getDataAsString('UTF-8')))!==JSON.stringify(entry))throw new Error('Identificador já utilizado por outro serviço.');
       return {revision:atual.revision,savedAt:atual.savedAt,alreadyClosed:true};
     }
     validarRevisao_(atual,revisaoEsperada);
-    if (atual.snapshot && JSON.stringify(atual.snapshot.history) !== JSON.stringify(snapshot.history.slice(0,-1))) throw new Error('Histórico divergente. Não sobrescreva.');
     const ano = pasta_(p[2],data.slice(0,4));
     const mes = pasta_(ano,data.slice(5,7));
     const word = gravarImutavel_(mes,nomeWord,Utilities.newBlob(bytes,'application/vnd.openxmlformats-officedocument.wordprocessingml.document',nomeWord));
-    gravarImutavel_(p[1],id+'.json',Utilities.newBlob(JSON.stringify(entry),'application/json',id+'.json'));
     const novo = {revision:atual.revision+1,savedAt:new Date().toISOString(),snapshot:snapshot};
     json_(p[0],ESTADO_ARQ,novo);
+    arquivarRegistro_(p,entry);
     return {revision:novo.revision,savedAt:novo.savedAt,wordId:word.getId()};
   });
 }
@@ -211,6 +331,9 @@ function doPost(e) {
     if(!Array.isArray(a))throw new Error('Argumentos inválidos.');
     let result;
     switch(body.method){
+      case 'listarMeses': if(a.length!==0)throw new Error('Argumentos inválidos.');result=listarMeses_();break;
+      case 'buscarHistorico': if(a.length!==3)throw new Error('Argumentos inválidos.');result=buscarHistorico_(...a);break;
+      case 'lerHistorico': if(a.length!==2)throw new Error('Argumentos inválidos.');result=lerHistorico_(...a);break;
       case 'lerNuvem': if(a.length!==0)throw new Error('Argumentos inválidos.');result=lerNuvem_();break;
       case 'salvarNuvem': if(a.length!==2)throw new Error('Argumentos inválidos.');result=salvarNuvem_(...a);break;
       case 'encerrarNuvem': if(a.length!==5)throw new Error('Argumentos inválidos.');result=encerrarNuvem_(...a);break;
