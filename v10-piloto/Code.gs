@@ -108,6 +108,69 @@ function lerIndice_(mes) {
   if(!Array.isArray(a)||a.some(e=>!e||!/^[a-zA-Z0-9-]{8,80}$/.test(e.id||''))||new Set(a.map(e=>e.id)).size!==a.length)throw new Error('Índice mensal inválido.');
   return a;
 }
+// Índice rápido permanente: somente resumos dos 7 últimos encerramentos.
+function ordenarRecentes_(rows) {
+  return rows.slice().sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))||b.id.localeCompare(a.id)).slice(0,7);
+}
+function validarRecentes_(d) {
+  return d&&d.version===1&&Array.isArray(d.rows)&&d.rows.length<=7&&Array.isArray(d.months)&&
+    d.rows.every(e=>e&&/^[a-zA-Z0-9-]{8,80}$/.test(e.id||'')&&typeof e.closedAt==='string'&&typeof e.ini==='string'&&/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(e.ini))&&
+    new Set(d.rows.map(e=>e.id)).size===d.rows.length&&
+    d.months.every(m=>typeof m==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(m))&&new Set(d.months).size===d.months.length;
+}
+function lerRecentes_(raiz) {
+  const f=arquivo_(raiz,'recentes.json');
+  if(f){
+    const d=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+    if(!validarRecentes_(d))throw new Error('Índice rápido inválido. Preserve o histórico e execute reconstruirRecentesSIGEP.');
+    return d;
+  }
+  return reconstruirRecentes_(raiz);
+}
+function reconstruirRecentes_(raiz) {
+  let rows=[],months=[];
+  const anos=raiz.getFolders();
+  while(anos.hasNext()){
+    const ano=anos.next(),y=ano.getName();if(!/^\d{4}$/.test(y))continue;
+    const it=ano.getFolders();
+    while(it.hasNext()){
+      const mes=it.next(),n=mes.getName();
+      if(!/^(0[1-9]|1[0-2])$/.test(n)||!arquivo_(mes,'indice.json'))continue;
+      const a=lerIndice_(mes);
+      if(a.length){months.push(y+'-'+n);rows=ordenarRecentes_([...rows,...a]);}
+    }
+  }
+  const d={version:1,rows,months:[...new Set(months)].sort().reverse()};
+  if(!validarRecentes_(d))throw new Error('Não foi possível reconstruir o índice rápido.');
+  json_(raiz,'recentes.json',d);
+  return d;
+}
+function atualizarRecentes_(raiz,e) {
+  const a=lerRecentes_(raiz),m=mesRegistro_(e),row=resumoHistorico_(e);
+  const d={version:1,rows:ordenarRecentes_([...a.rows.filter(x=>x.id!==row.id),row]),months:[...new Set([...a.months,m])].sort().reverse()};
+  if(!validarRecentes_(d))throw new Error('Índice rápido inválido.');
+  if(JSON.stringify(a)!==JSON.stringify(d))json_(raiz,'recentes.json',d);
+  return d;
+}
+function listarRecentes_() {
+  verificarConta_(false);
+  return exclusivo_(()=>{
+    const p=pastas_();garantirMensal_(p,lerEstado_(p[0]));
+    return lerRecentes_(p[1]);
+  });
+}
+function reconstruirRecentesSIGEP() {
+  verificarConta_(true);
+  return exclusivo_(()=>{
+    const p=pastas_();
+    // Primeiro reconstituir a partir dos índices mensais; depois reparar o último encerramento.
+    reconstruirRecentes_(p[1]);
+    garantirMensal_(p,lerEstado_(p[0]));
+    const d=lerRecentes_(p[1]);
+    console.log('Índice rápido atualizado: '+d.rows.length+' serviço(s). Nenhum histórico foi excluído.');
+  });
+}
+
 function arquivarRegistro_(p,e) {
   validarSnapshot_({version:1,state:e.state,history:[e]});
   const m=mesRegistro_(e),mes=pastaMes_(p[1],m,true),indice=lerIndice_(mes);
@@ -115,6 +178,7 @@ function arquivarRegistro_(p,e) {
   const nome=e.id+'.json',texto=JSON.stringify(e);
   if(ant){
     if(JSON.stringify(ant)!==JSON.stringify(resumo)||!arquivo_(mes,nome))throw new Error('Histórico inconsistente.');
+    atualizarRecentes_(p[1],e);
     return;
   }
   gravarImutavel_(mes,nome,Utilities.newBlob(texto,'application/json',nome));
@@ -122,6 +186,7 @@ function arquivarRegistro_(p,e) {
   const backup=pastaMes_(pasta_(p[3],'Historico'),m,true);
   gravarImutavel_(backup,nome,Utilities.newBlob(texto,'application/json',nome));
   json_(mes,'indice.json',[...indice,resumo]);
+  atualizarRecentes_(p[1],e);
 }
 function garantirMensal_(p,atual) {
   if(!atual.snapshot)return;
@@ -331,6 +396,7 @@ function doPost(e) {
     if(!Array.isArray(a))throw new Error('Argumentos inválidos.');
     let result;
     switch(body.method){
+      case 'listarRecentes': if(a.length!==0)throw new Error('Argumentos inválidos.');result=listarRecentes_();break;
       case 'listarMeses': if(a.length!==0)throw new Error('Argumentos inválidos.');result=listarMeses_();break;
       case 'buscarHistorico': if(a.length!==3)throw new Error('Argumentos inválidos.');result=buscarHistorico_(...a);break;
       case 'lerHistorico': if(a.length!==2)throw new Error('Argumentos inválidos.');result=lerHistorico_(...a);break;
