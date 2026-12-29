@@ -160,7 +160,7 @@ function clienteNuvemSIGEP_() {
   const copy = x => JSON.parse(JSON.stringify(x));
   const get = k => { const x = localStorage.getItem(k); return x ? JSON.parse(x) : null; };
   const put = (k,v) => localStorage.setItem(k,JSON.stringify(v));
-  const pack = () => { captureDraft(); return copy({version:1,archiveVersion:2,state:s,drafts,tab,savedAt:new Date().toISOString(),history}); };
+  const pack = () => { captureDraft(); return localSnapshot(); };
   const key = x => {
     const t=JSON.stringify([x.state,x.drafts,x.history]);
     let a=2166136261,b=5381;
@@ -173,13 +173,13 @@ function clienteNuvemSIGEP_() {
       credentials:'omit',cache:'no-store',
       body:JSON.stringify({method,args}),signal:AbortSignal.timeout(65000)
     });
-    if(!response.ok)throw new Error('Gateway indisponível: HTTP '+response.status);
+    if(!response.ok){let detail='';try{detail=(await response.json()).error||'';}catch(_){}throw new Error(detail||('Gateway indisponível: HTTP '+response.status));}
     const reply = await response.json();
     if(reply.ok!==true || reply.mode!=='piloto')throw new Error(reply.error||'Resposta da nuvem não confirmada.');
     return reply.result;
   };
   const rpc = direct;
-  let rev=0, synced='', ready=false, busy=false, closing=false, blocked=false, pendingClose=null, remoteCandidate=null;
+  let rev=0, synced='', baseCloud=null, ready=false, busy=false, closing=false, blocked=false, pendingClose=null, remoteCandidate=null;
   const cloudIndicator=document.createElement('small');
   cloudIndicator.id='cloudIndicator';cloudIndicator.setAttribute('role','status');cloudIndicator.setAttribute('aria-live','polite');
   cloudIndicator.style.cssText='justify-self:end;text-align:right;font-size:13px;color:#c5d7e6';
@@ -208,17 +208,23 @@ function clienteNuvemSIGEP_() {
     refreshLocalStatus();
     if(storageProblem||conflict){cloudIndicator.textContent='Falha no salvamento local';cloudIndicator.style.color='#ffd4c9';}
     else if(!navigator.onLine){cloudIndicator.textContent='Sem internet — salvo localmente';cloudIndicator.style.color='#ffe0a0';}
-    else if(ready&&!busy&&!closing&&!blocked){try{const changed=key({state:s,drafts,history})!==synced;cloudIndicator.textContent=changed?'Aguardando sincronização':'Sincronizado';cloudIndicator.style.color=changed?'#c5d7e6':'#c7edcc';}catch(_){}}
+    else if(ready&&!busy&&!closing&&!blocked){try{const changed=!baseCloud||!sigepEqual_(sigepContent_(localSnapshot()),sigepContent_(baseCloud));cloudIndicator.textContent=changed?'Aguardando sincronização':'Sincronizado';cloudIndicator.style.color=changed?'#c5d7e6':'#c7edcc';}catch(_){}}
   };
   window.addEventListener('offline',()=>refreshSaveStatus());
   function lock(on){$('app').inert=on;$('nav').inert=on;$('cloudRestore').disabled=on;}
-  function mark(x,r){rev=r;synced=key(x);try{put(META,{rev:r,key:synced});}catch(e){status('Dados enviados, mas não foi possível registrar a confirmação neste navegador.','err');}}
+  function mark(x,r){
+    baseCloud=sigepNormalize_(x);rev=r;synced=key(baseCloud);
+    try{put(META,{rev:r,key:synced,base:baseCloud});}catch(e){status('Dados enviados, mas não foi possível registrar a base de recuperação neste navegador.','err');}
+  }
   function apply(x, destino=tab){
     if(!x||x.version!==1||!x.state||!Array.isArray(x.history)||!Array.isArray(x.state.people)||!Array.isArray(x.state.docs)||!Array.isArray(x.state.rot)||x.state.rot.length!==activities.length)throw Error('Formato remoto incompatível.');
+    const n=sigepNormalize_(x);
     if(localStorage.getItem(STORAGE_KEY)!==lastRaw)throw Error('Outra aba alterou o armazenamento local.');
-    const raw=JSON.stringify(x);localStorage.setItem(STORAGE_KEY,raw);lastRaw=raw;
-    s=copy(x.state);history=copy(x.history);drafts=copy(x.drafts||{Pessoas:null,Documentos:null});tab=destino;
-    storedTime=x.savedAt||'';dirty=false;auto=true;conflict=false;storageProblem='';activeReport=null;render();
+    const raw=JSON.stringify({...n,tab:destino});localStorage.setItem(STORAGE_KEY,raw);
+    if(localStorage.getItem(STORAGE_KEY)!==raw)throw Error('Não foi possível confirmar a gravação local.');
+    lastRaw=raw;localBase=sigepCopy_(n);adoptLocalSnapshot(n);tab=destino;
+    storedTime=n.savedAt||'';dirty=false;auto=true;conflict=false;storageProblem='';
+    notifyLocal();renderPreservingFocus();
   }
   function blockRemote(remote,why){ready=false;blocked=true;remoteCandidate=remote;$('cloudRestore').hidden=!remote.snapshot;status(why+' Nenhum registro foi sobrescrito. A recuperação preservará uma cópia local automaticamente antes da substituição.','err');}
   async function boot(){
@@ -233,14 +239,20 @@ function clienteNuvemSIGEP_() {
         if(pendingClose.key!==key(local)||JSON.stringify(entry.state)!==JSON.stringify(local.state))return blockRemote(remote,'Encerramento localizado, mas os dados locais divergem.');
         apply(remote.snapshot);mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;
       }else if(remote.snapshot){
-        const rk=key(remote.snapshot),lk=key(local);
-        if(!hadLocal||rk===lk||(meta&&meta.key===lk&&!pendingClose)){apply(remote.snapshot);mark(remote.snapshot,remote.revision);}
-        else if(meta&&meta.rev===remote.revision&&meta.key===rk){rev=remote.revision;synced=rk;}
-        else return blockRemote(remote,'Há alterações locais e remotas diferentes.');
+        const rr=sigepNormalize_(remote.snapshot);
+        if(!hadLocal||sigepEqual_(sigepContent_(local),sigepContent_(rr))){
+          apply(rr);mark(rr,remote.revision);
+        }else if(meta?.base&&Number.isSafeInteger(meta.rev)&&meta.rev<=remote.revision&&meta.key===key(meta.base)){
+          // Reutiliza a base confirmada para preservar as edições realizadas offline.
+          baseCloud=sigepNormalize_(meta.base);rev=meta.rev;synced=key(baseCloud);
+          if(!pendingClose&&sigepEqual_(sigepContent_(local),sigepContent_(baseCloud))){apply(rr);mark(rr,remote.revision);}
+        }else if(meta&&meta.rev===remote.revision&&meta.key===key(remote.snapshot)){
+          mark(rr,remote.revision);
+        }else return blockRemote(remote,'Há alterações locais e remotas sem uma base de comparação confirmada.');
       }else{
         if(meta&&meta.rev>0)return blockRemote(remote,'O estado remoto desapareceu. Não foi recriado automaticamente.');
         if(local.history.length)return blockRemote(remote,'Há histórico local sem migração confirmada.');
-        rev=0;synced=key({state:blank(),drafts:{Pessoas:null,Documentos:null},history:[]});put(META,{rev:0,key:synced});
+        mark(sigepNormalize_({version:1,archiveVersion:2,state:blank(),drafts:{Pessoas:null,Documentos:null},history:[],serviceId:'primeiro'}),0);
       }
       ready=true;blocked=false;remoteCandidate=null;$('cloudRestore').hidden=true;
       status(pendingClose?'Encerramento pendente: o sistema tentará novamente automaticamente. Não altere o serviço.':key(pack())===synced?'Nuvem conectada. Nenhuma alteração pendente.':'Dados locais aguardando sincronização.',key(pack())===synced&&!pendingClose?'ok':'wait');
@@ -248,12 +260,33 @@ function clienteNuvemSIGEP_() {
     finally{busy=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}}
   }
   async function sync(){
-    if(!ready||busy||closing||blocked||pendingClose||conflict)return;
-    const x=pack(),k=key(x);if(k===synced)return;
+    if(!ready||busy||closing||blocked||pendingClose||conflict||!baseCloud)return;
     if(!persist()){status('Falha local. A sincronização foi suspensa para evitar conflitos.','err');return;}
-    busy=true;status('Enviando alterações ao Drive…');
-    try{const r=await rpc('salvarNuvem',x,rev);if(!r||r.revision!==rev+1)throw Error('Confirmação inválida');mark(x,r.revision);status(key(pack())===synced?'Sincronizado com o Drive do BPM às '+new Date(r.savedAt).toLocaleTimeString('pt-BR'):'Novas alterações aguardando sincronização.',key(pack())===synced?'ok':'wait');}
-    catch(e){ready=false;status('Não sincronizado: '+e.message+' — dados mantidos localmente.','err');}
+    const sent=pack(),base=copy(baseCloud),revision=rev;
+    const changed=!sigepEqual_(sigepContent_(sent),sigepContent_(base));
+    busy=true;status(changed?'Enviando alterações ao Drive…':'Consultando novas alterações…');
+    try{
+      const remote=changed?await rpc('mesclarNuvem',base,sent,revision):await rpc('lerNuvem');
+      if(!remote||!Number.isSafeInteger(remote.revision)||remote.revision<revision)throw Error('Confirmação inválida.');
+      if(remote.epochConflict)return blockRemote(remote,'O serviço foi encerrado em outro dispositivo. As alterações do turno anterior foram preservadas.');
+      if(!remote.snapshot){
+        if(revision!==0||changed)throw Error('O estado remoto não foi confirmado.');
+        status('Nuvem conectada. Nenhuma alteração pendente.','ok');return;
+      }
+      const confirmed=sigepNormalize_(remote.snapshot);
+      if(!persist())throw Error('As alterações locais mais recentes não foram confirmadas.');
+      const now=pack();
+      // O servidor pode responder enquanto o policial continua digitando.
+      const m=sigepMerge_(sent,now,confirmed);
+      if(m.epochConflict){protectLocalVersions(now,confirmed);return blockRemote(remote,'O turno mudou durante a sincronização. Preserve as alterações do turno anterior.');}
+      if(m.conflicts.length)protectLocalVersions(now,confirmed);
+      const historyChanged=!sigepEqual_(now.history,confirmed.history)||now.serviceId!==confirmed.serviceId;
+      if(historyChanged)recentCache=null;
+      if(!sigepEqual_(sigepContent_(now),sigepContent_(m.snapshot)))apply(m.snapshot);
+      mark(confirmed,remote.revision);
+      const pending=!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud));
+      status(pending?'Novas alterações aguardando sincronização.':'Sincronizado com o Drive do BPM.',pending?'wait':'ok');
+    }catch(e){ready=false;status('Não sincronizado: '+e.message+' — dados mantidos localmente.','err');}
     finally{busy=false;}
   }
   const toBase64=blob=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('Falha na leitura do Word'));r.readAsDataURL(blob);});
@@ -262,6 +295,7 @@ function clienteNuvemSIGEP_() {
     const warn=message=>{if(quiet)status(message,'err');else alert(message);};
     if(busy||closing)return warn('Aguarde a operação de salvamento atual terminar.');
     if(!ready||blocked||conflict)return warn('A nuvem precisa estar conectada antes de encerrar. Os dados foram mantidos.');
+    if(!pendingClose){await sync();if(!ready||blocked||conflict||!baseCloud||!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud)))return warn('Aguarde a confirmação das alterações mais recentes antes de encerrar.');}
     const x=pack();
     if(pendingClose&&pendingClose.key!==key(x))return warn('Os dados do encerramento pendente foram alterados. O rascunho foi preservado. Confira o conflito antes de continuar.');
     if(quiet&&!pendingClose)return;
@@ -270,9 +304,9 @@ function clienteNuvemSIGEP_() {
     if(!persist())return warn('Falha no armazenamento local. O formulário foi mantido.');
     closing=true;lock(true);status('Gerando Word e arquivando serviço no Drive…');
     try{
-      if(!pendingClose){pendingClose={id:crypto.randomUUID(),closedAt:new Date().toISOString(),key:key(x)};put(PENDING,pendingClose);}
+      if(!pendingClose){pendingClose={id:crypto.randomUUID(),closedAt:new Date().toISOString(),key:key(x),revision:rev,month:(x.state.ini||new Date().toISOString()).slice(0,7)};put(PENDING,pendingClose);}
       const entry={id:pendingClose.id,closedAt:pendingClose.closedAt,state:copy(x.state)};
-      const next={version:1,archiveVersion:2,state:PassagemSIGEP.proximo(x.state),drafts:{Pessoas:null,Documentos:null},tab:'Histórico',savedAt:pendingClose.closedAt,history:[entry]};
+      const next={version:1,archiveVersion:2,serviceId:entry.id,state:PassagemSIGEP.proximo(x.state),drafts:{Pessoas:null,Documentos:null},tab:'Histórico',savedAt:pendingClose.closedAt,history:[entry]};
       const name=fileName(x.state)+'.docx',word=await toBase64(makeDoc(x.state));
       await rpc('encerrarNuvem',next,rev,entry.id,name,word);
       const remote=await rpc('lerNuvem');
