@@ -1,7 +1,7 @@
-// SIGEP 10 — piloto isolado; não instalar no projeto operacional.
+// SIGEP 11 — versão oficial candidata. Projeto separado; ativação explícita pelo proprietário.
 const CONTA_SIGEP = String(PropertiesService.getScriptProperties().getProperty('SIGEP_OWNER_EMAIL') || '').toLowerCase();
 const PASTAS_SIGEP = ['01 – Serviço em andamento','02 – Histórico de serviços encerrados','03 – Partes Diárias – Word','04 – Backups de segurança'];
-const NOME_RAIZ = 'TESTE SIGEP 10';
+const NOME_RAIZ = 'SIGEP – 5º BPM';
 const ESTADO_ARQ = 'estado-atual.json';
 
 function verificarConta_(interativo) {
@@ -20,7 +20,7 @@ function pasta_(pai, nome) {
 }
 function configurarSIGEP() {
   verificarConta_(true);
-  const raiz = raizTeste_();
+  const raiz = raizOficial_();
   const ids = PASTAS_SIGEP.map(n => pasta_(raiz,n).getId());
   PropertiesService.getScriptProperties().setProperty('SIGEP_PASTAS', JSON.stringify(ids));
   console.log('Estrutura confirmada: ' + raiz.getUrl());
@@ -30,11 +30,11 @@ function pastas_() {
   if (!raw) throw new Error('Execute configurarSIGEP primeiro.');
   const ids = JSON.parse(raw);
   if (!Array.isArray(ids) || ids.length !== 4) throw new Error('Configuração de pastas inválida.');
-  const raiz = raizTeste_();
+  const raiz = raizOficial_();
   return ids.map((id,i) => {
     const p = DriveApp.getFolderById(id);
     const pais = p.getParents();
-    if (p.getName() !== PASTAS_SIGEP[i] || !pais.hasNext() || pais.next().getId() !== raiz.getId()) throw new Error('Pasta fora do ambiente de teste.');
+    if (p.getName() !== PASTAS_SIGEP[i] || !pais.hasNext() || pais.next().getId() !== raiz.getId()) throw new Error('Pasta fora da raiz oficial.');
     return p;
   });
 }
@@ -286,22 +286,22 @@ function testarSIGEP() {
 
 
 
-function raizTeste_() {
-  const id = PropertiesService.getScriptProperties().getProperty('SIGEP_TEST_FOLDER_ID');
-  if (!id) throw new Error('Configure SIGEP_TEST_FOLDER_ID.');
+function raizOficial_() {
+  const id = PropertiesService.getScriptProperties().getProperty('SIGEP_OFFICIAL_ROOT_ID');
+  if (!id) throw new Error('Configure SIGEP_OFFICIAL_ROOT_ID.');
   const p = DriveApp.getFolderById(id);
-  if (p.getName() !== NOME_RAIZ) throw new Error('A pasta deve chamar-se exatamente TESTE SIGEP 10.');
+  if (p.getName() !== NOME_RAIZ) throw new Error('A pasta deve chamar-se exatamente SIGEP – 5º BPM.');
   return p;
 }
 function resposta_(obj) { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
-function doGet() { return resposta_({ok:false,error:'Utilize o gateway do piloto.'}); }
+function doGet() { return resposta_({ok:false,error:'Utilize o gateway oficial autorizado.'}); }
 function igual_(a,b) {
   if(typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length)return false;
   let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;
 }
 function autenticarGateway_(x) {
   const props=PropertiesService.getScriptProperties();
-  const secret=props.getProperty('SIGEP_GATEWAY_SECRET');
+  const secret=props.getProperty('SIGEP_OFFICIAL_GATEWAY_SECRET');
   if(!secret || !/^[a-f0-9]{64}$/.test(secret))throw new Error('Acesso negado');
   if(!x || !Number.isSafeInteger(x.ts) || Math.abs(Date.now()-x.ts)>60000 || !/^[a-f0-9]{32}$/.test(x.nonce||'') || typeof x.payload!=='string' || x.payload.length>20000000 || !/^[a-f0-9]{64}$/.test(x.sig||''))throw new Error('Acesso negado');
   const raw=x.ts+'.'+x.nonce+'.'+x.payload;
@@ -324,7 +324,9 @@ function doPost(e) {
     if(typeof raw!=='string'||raw.length>30000000)throw new Error('Acesso negado');
     const envelope=JSON.parse(raw);
     autenticarGateway_(envelope);
+    if(PropertiesService.getScriptProperties().getProperty('SIGEP_OFFICIAL_ENABLED')!=='SIM')throw new Error('Acesso negado');
     body=JSON.parse(envelope.payload);
+    if(body.mode!=='oficial')throw new Error('Acesso negado');
   }catch(_){return resposta_({ok:false,error:'Acesso negado'});}
   try{
     const a=body.args;
@@ -339,6 +341,19 @@ function doPost(e) {
       case 'encerrarNuvem': if(a.length!==5)throw new Error('Argumentos inválidos.');result=encerrarNuvem_(...a);break;
       default:throw new Error('Operação não permitida.');
     }
-    return resposta_({ok:true,mode:'piloto',result});
-  }catch(err){return resposta_({ok:false,mode:'piloto',error:String(err.message||err)});}
+    return resposta_({ok:true,mode:'oficial',result});
+  }catch(err){return resposta_({ok:false,mode:'oficial',error:String(err.message||err)});}
+}
+
+/** Somente consulta metadados; não copia, exclui ou altera registros. */
+function conferirEstruturaOficialSIGEP() {
+  verificarConta_(true);
+  const raiz=raizOficial_();
+  const p=pastas_();
+  if(p.some((f,i)=>f.getName()!==PASTAS_SIGEP[i]))throw new Error('Estrutura incompatível.');
+  const a=lerEstado_(p[0]);
+  console.log('Raiz oficial confirmada. Estado: '+(a.snapshot?'existente, revisão '+a.revision:'ainda não inicializado'));
+  if(a.snapshot)console.log('Formato mensal: '+(a.snapshot.archiveVersion===2?'SIM':'MIGRAÇÃO NECESSÁRIA'));
+  console.log('API oficial: '+(PropertiesService.getScriptProperties().getProperty('SIGEP_OFFICIAL_ENABLED')==='SIM'?'HABILITADA':'BLOQUEADA'));
+  console.log('Backup agendado: '+(ScriptApp.getProjectTriggers().some(t=>t.getHandlerFunction()==='backupDiarioSIGEP_')?'SIM':'NÃO'));
 }
