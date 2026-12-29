@@ -16,7 +16,7 @@ function testarArquivoMensal(source){
   }
   const root=folder('TESTE SIGEP 10'),props=new Map([['SIGEP_TEST_FOLDER_ID',root.getId()],['SIGEP_OWNER_EMAIL','teste@example.invalid']]);
   const env={PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v)})},Session:{getEffectiveUser:()=>({getEmail:()=>'teste@example.invalid'}),getActiveUser:()=>({getEmail:()=>'teste@example.invalid'})},DriveApp:{getFolderById:id=>folders.get(id)},LockService:{getScriptLock:()=>({waitLock:()=>{if(locked)throw Error('lock ocupado');locked=true},releaseLock:()=>{locked=false}})},Utilities:{newBlob:blob,base64Decode:s=>s.split(',').map(Number),base64Encode:x=>JSON.stringify(x),computeDigest:(_a,b)=>b,DigestAlgorithm:{SHA_256:'simulado'},formatDate:()=>'2026-12-29'},ScriptApp:{getProjectTriggers:()=>triggers},console:{log:()=>{}}};
-  const api=new Function(...Object.keys(env),source+'\nreturn {configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_};')(...Object.values(env));
+  const api=new Function(...Object.keys(env),source+'\nreturn {configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_,listarRecentes_,reconstruirRecentesSIGEP};')(...Object.values(env));
   api.configurarSIGEP();const p=api.pastas_();
   const state=(date,num,resp='Militar Fictício')=>({ini:date,fim:date,num:String(num),turno:'1',resp,respGrad:'Sd PM',respMat:'000'+num,people:[],docs:[],rot:[],observacao:'FICTÍCIO'});
   const entry=(date,num,resp)=>({id:'teste-id-'+num,closedAt:date+'T21:00:00Z',state:state(date,num,resp)});
@@ -83,6 +83,30 @@ function testarArquivoMensal(source){
     api.salvarNuvem_(s,n.revision);let failed=false;
     try{api.salvarNuvem_(s,n.revision)}catch(e){failed=/CONFLITO/.test(e.message)}
     assert(failed,'sobrescrita');
+  });
+  run('Últimos sete: ordem de encerramento, meses diferentes e consulta dos antigos',()=>{
+    api.reconstruirRecentesSIGEP();
+    const start=api.listarRecentes_();
+    assert(start.rows.length===7,'lista diferente de sete');
+    assert(start.months.includes('2026-11')&&start.months.includes('2027-01'),'meses anteriores ausentes');
+    // O serviço com data inicial antiga, encerrado hoje, entra entre os recentes.
+    const n=api.lerNuvem_(),e=entry('2026-10-01',900,'Recente retroativo');
+    e.closedAt='2027-03-01T12:00:00Z';
+    api.encerrarNuvem_(snap(state('2027-03-01',901),[e]),n.revision,e.id,'TESTE-900.docx','80,75,3,4,1');
+    const after=api.listarRecentes_();
+    assert(after.rows.length===7&&after.rows[0].id===e.id,'ordem de encerramento incorreta');
+    assert(after.months.includes('2026-10'),'mês antigo ausente');
+    assert(after.rows.every((x,i)=>i===0||after.rows[i-1].closedAt>=x.closedAt),'ordenação');
+    const removed=start.rows[6];assert(!after.rows.some(x=>x.id===removed.id),'oitavo permaneceu na lista');
+    assert(api.lerHistorico_(removed.ini.slice(0,7),removed.id).id===removed.id,'registro removido do arquivo');
+    assert(api.buscarHistorico_(removed.ini.slice(0,7),removed.num,0).rows.some(x=>x.id===removed.id),'registro antigo não pesquisável');
+    assert(JSON.stringify(api.listarRecentes_())===JSON.stringify(after),'leitura repetida duplicou ou mudou registros');
+  });
+  run('Reconstrução dos sete recentes recupera índice rápido a partir dos arquivos mensais',()=>{
+    const before=api.listarRecentes_();
+    api.json_(p[1],'recentes.json',{version:1,rows:[],months:[]});
+    api.reconstruirRecentesSIGEP();
+    assert(JSON.stringify(api.listarRecentes_())===JSON.stringify(before),'reconstrução divergente');
   });
   return report;
 }
