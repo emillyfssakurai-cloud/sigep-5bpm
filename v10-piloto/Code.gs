@@ -80,7 +80,7 @@ function mesValido_(m) {
   return m;
 }
 function mesRegistro_(e) {
-  const d=String(e.state.ini||'');
+  const d=String(e.state.ini||String(e.closedAt).slice(0,10));
   if(!/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(d))throw new Error('Data do histórico inválida.');
   return mesValido_(d.slice(0,7));
 }
@@ -107,7 +107,7 @@ const CACHE_HIST_TTL = 120;
 const CACHE_HIST_GEN = 'SIGEP_HIST_CACHE_GENERATION';
 function chaveCacheHistorico_(pasta,tipo) {
   const gen=PropertiesService.getScriptProperties().getProperty(CACHE_HIST_GEN)||'0';
-  return 'sigep11-hist-v1:'+pasta.getId()+':'+gen+':'+tipo;
+  return 'sigep11-hist-v2:'+pasta.getId()+':'+gen+':'+tipo;
 }
 function consultarCacheHistorico_(pasta,tipo,ler,validar) {
   let cache=null,chave=null;
@@ -151,7 +151,20 @@ function lerIndice_(mes) {
   if(!f)return [];
   const a=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
   if(!indiceValido_(a))throw new Error('Índice mensal inválido.');
-  return a;
+  // Os resumos antigos podem ter a identificação desatualizada.
+  // Refazer uma vez a partir dos registros arquivados, sob o lock do histórico.
+  const props=PropertiesService.getScriptProperties(), marca='SIGEP_INDICE_2_'+mes.getId();
+  if(props.getProperty(marca)==='ok')return a;
+  const corrigido=a.map(row=>{
+    const registro=arquivo_(mes,row.id+'.json');
+    if(!registro)throw Error('Registro histórico ausente.');
+    const entrada=JSON.parse(registro.getBlob().getDataAsString('UTF-8'));
+    if(entrada.id!==row.id)throw Error('Registro histórico divergente.');
+    return resumoHistorico_(entrada);
+  });
+  if(JSON.stringify(corrigido)!==JSON.stringify(a))json_(mes,'indice.json',corrigido);
+  props.setProperty(marca,'ok');
+  return corrigido;
 }
 // Índice rápido permanente: somente resumos dos 7 últimos encerramentos.
 function ordenarRecentes_(rows) {
@@ -159,7 +172,7 @@ function ordenarRecentes_(rows) {
 }
 function validarRecentes_(d) {
   return d&&d.version===1&&Array.isArray(d.rows)&&d.rows.length<=7&&Array.isArray(d.months)&&
-    d.rows.every(e=>e&&/^[a-zA-Z0-9-]{8,80}$/.test(e.id||'')&&typeof e.closedAt==='string'&&typeof e.ini==='string'&&/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(e.ini))&&
+    d.rows.every(e=>e&&/^[a-zA-Z0-9-]{8,80}$/.test(e.id||'')&&typeof e.closedAt==='string'&&typeof e.ini==='string'&&/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(e.ini||e.closedAt.slice(0,10)))&&
     new Set(d.rows.map(e=>e.id)).size===d.rows.length&&
     d.months.every(m=>typeof m==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(m))&&new Set(d.months).size===d.months.length;
 }
@@ -167,6 +180,7 @@ function lerRecentes_(raiz) {
   const f=arquivo_(raiz,'recentes.json');
   if(f){
     const d=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+    if(d.version===1&&d.identidades!==2)return reconstruirRecentes_(raiz);
     if(!validarRecentes_(d))throw new Error('Índice rápido inválido. Preserve o histórico e execute reconstruirRecentesSIGEP.');
     return d;
   }
@@ -185,14 +199,14 @@ function reconstruirRecentes_(raiz) {
       if(a.length){months.push(y+'-'+n);rows=ordenarRecentes_([...rows,...a]);}
     }
   }
-  const d={version:1,rows,months:[...new Set(months)].sort().reverse()};
+  const d={version:1,identidades:2,rows,months:[...new Set(months)].sort().reverse()};
   if(!validarRecentes_(d))throw new Error('Não foi possível reconstruir o índice rápido.');
   json_(raiz,'recentes.json',d);
   return d;
 }
 function atualizarRecentes_(raiz,e) {
   const a=lerRecentes_(raiz),m=mesRegistro_(e),row=resumoHistorico_(e);
-  const d={version:1,rows:ordenarRecentes_([...a.rows.filter(x=>x.id!==row.id),row]),months:[...new Set([...a.months,m])].sort().reverse()};
+  const d={version:1,identidades:2,rows:ordenarRecentes_([...a.rows.filter(x=>x.id!==row.id),row]),months:[...new Set([...a.months,m])].sort().reverse()};
   if(!validarRecentes_(d))throw new Error('Índice rápido inválido.');
   if(JSON.stringify(a)!==JSON.stringify(d))json_(raiz,'recentes.json',d);
   return d;
@@ -272,11 +286,15 @@ function listarMeses_() {
 }
 function normalizarBusca_(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();}
 function buscarHistorico_(m,q,offset) {
-  verificarConta_(false);mesValido_(m);
+  verificarConta_(false);if(m!=='')mesValido_(m);
   if(typeof q!=='string'||q.length>150||!Number.isSafeInteger(offset)||offset<0)throw new Error('Busca inválida.');
   return exclusivo_(()=>{
     const p=pastas_();garantirMensal_(p,lerEstado_(p[0]));
-    const mes=pastaMes_(p[1],m,false),a=mes?lerIndiceConsulta_(mes):[];
+    const meses=m?[m]:lerRecentes_(p[1]).months;
+    const a=meses.flatMap(periodo=>{
+      const pasta=pastaMes_(p[1],periodo,false);
+      return pasta?lerIndiceConsulta_(pasta):[];
+    });
     const termos=normalizarBusca_(q).split(/\s+/).filter(Boolean);
     const rows=a.filter(e=>{
       const ano=e.ini.slice(0,4);
@@ -341,8 +359,9 @@ function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64) {
   if (bytes.length < 4 || bytes[0] !== 80 || bytes[1] !== 75 || bytes[2] !== 3 || bytes[3] !== 4) throw new Error('O arquivo não tem formato ZIP/DOCX válido.');
   const entry = snapshot.history[snapshot.history.length-1];
   if (!entry || entry.id !== id) throw new Error('Serviço encerrado não encontrado.');
-  const data = String(entry.state.ini || '');
-  if (!/^\d{4}-(0[1-9]|1[0-2])-\d{2}$/.test(data)) throw new Error('Data inicial inválida.');
+  const data = mesRegistro_(entry);
+  // Dois serviços com datas e números iguais também precisam de arquivos próprios.
+  const arquivoWord=nomeWord.slice(0,-5)+' - '+id+'.docx';
   return exclusivo_(() => {
     const p = pastas_();
     const atual = lerEstado_(p[0]);
@@ -356,7 +375,7 @@ function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64) {
     validarRevisao_(atual,revisaoEsperada);
     const ano = pasta_(p[2],data.slice(0,4));
     const mes = pasta_(ano,data.slice(5,7));
-    const word = gravarImutavel_(mes,nomeWord,Utilities.newBlob(bytes,'application/vnd.openxmlformats-officedocument.wordprocessingml.document',nomeWord));
+    const word = gravarImutavel_(mes,arquivoWord,Utilities.newBlob(bytes,'application/vnd.openxmlformats-officedocument.wordprocessingml.document',nomeWord));
     const novo = {revision:atual.revision+1,savedAt:new Date().toISOString(),snapshot:snapshot};
     json_(p[0],ESTADO_ARQ,novo);
     arquivarRegistro_(p,entry);

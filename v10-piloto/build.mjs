@@ -8,6 +8,9 @@ const bytes=execFileSync('git',['show','c430f30a3079562f1070f59bce676d3f1f771c28
 const sha=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
 if(sha!=='761f76edbafe0926b9fa7aca50998236536a8717')throw Error('Modelo original não confirmado');
 let html=bytes.toString('utf8');
+const start=html.indexOf('const activities='), end=html.indexOf('</script>',start);
+if(start<0||end<0)throw Error('Interface original não localizada');
+html=html.slice(0,start)+readFileSync(join(dir,'interface.js'),'utf8')+html.slice(end);
 const gateway=process.env.SIGEP_GATEWAY_ORIGIN||'';
 if(gateway&&(!/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?$/i.test(gateway)))throw Error('Informe apenas a origem HTTPS do gateway');
 const occurrences=(html.match(/connect-src 'none'/g)||[]).length;

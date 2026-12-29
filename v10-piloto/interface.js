@@ -1,0 +1,382 @@
+const activities=['Atendimento 190 e despacho de ocorrências às VTRs','Planilha de operações vigentes','Planilha de atendimento 190','Planilha diária de área (CPA-6)','Documento de ocorrência de vulto/e-mail CPA-6'];const $=id=>document.getElementById(id);const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const localDate=()=>{let d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};const time=()=>new Date().toTimeString().slice(0,5);function blank(){return {num:'',turno:'',ini:'',hi:'',fim:'',hf:'',anterior:'',anteriorGrad:'',anteriorMat:'',resp:'',respGrad:'',respMat:'',prox:'',proxGrad:'',proxMat:'',mat:'',pes:'',alt:'',observacao:'',pendencias:'',providencia:'',rot:activities.map(()=>({status:'',obs:''})),people:[],docs:[]}}let s=blank();let history=[];let activeReport=null;let tab='Início';let dirty=false;let drafts={Pessoas:null,Documentos:null};let auto=true,storedTime='',storageProblem='',lastRaw=null,conflict=false;const STORAGE_KEY='sigep-5bpm-rascunho-v1';const docKeys=['dh','dr','dn','dproto','dd','ds'];
+function loadLocal(){try{const raw=localStorage.getItem(STORAGE_KEY);lastRaw=raw;if(!raw)return;const d=JSON.parse(raw);if(d.version!==1||!d.state||!Array.isArray(d.state.people)||!Array.isArray(d.state.docs)||!Array.isArray(d.state.rot)||![activities.length,activities.length+1].includes(d.state.rot.length))throw Error('Formato de rascunho inválido');if(d.history!==undefined&&(!Array.isArray(d.history)||d.history.some(entry=>!entry||!entry.id||!entry.closedAt||!entry.state||!Array.isArray(entry.state.people)||!Array.isArray(entry.state.docs)||!Array.isArray(entry.state.rot))))throw Error('Histórico inválido');history=d.history||[];s={...blank(),...d.state,rot:d.state.rot.slice(0,activities.length)};s.turno=serviceShifts.has(s.turno)?s.turno:inferShift(s);s.people=s.people.map(p=>{const q={...p,destino:mergeDestination(p.destino,p.autorizacao)};delete q.autorizacao;return q});drafts={Pessoas:Array.isArray(d.drafts?.Pessoas)?d.drafts.Pessoas.slice(0,50).map(p=>{const q={...p,pa:mergeDestination(p.pa,p.paut)};delete q.paut;return q}):null,Documentos:d.drafts?.Documentos||null};auto=true;storedTime=d.savedAt||'';tab='Início';dirty=false}catch(e){storageProblem='Não foi possível recuperar o rascunho local. Não sobrescreva antes de conferir.';conflict=true}}
+function refreshSaveStatus(){const el=$('saveState');if(el){el.textContent=storageProblem||(storedTime?'Salvo automaticamente neste navegador em '+new Date(storedTime).toLocaleString('pt-BR'):'Salvamento automático local ativo.');el.style.color=storageProblem?'#9c343b':'#19753b'}}
+function persist(){if(!auto||conflict){refreshSaveStatus();return false}try{if(localStorage.getItem(STORAGE_KEY)!==lastRaw){conflict=true;throw Error('Outra aba alterou o rascunho. Reabra o sistema para conferir.')}const now=new Date().toISOString(),raw=JSON.stringify({version:1,state:s,drafts,tab,savedAt:now,history});localStorage.setItem(STORAGE_KEY,raw);lastRaw=raw;storedTime=now;storageProblem='';dirty=false;refreshSaveStatus();return true}catch(e){storageProblem=conflict?'Outra aba alterou o rascunho. Exporte o que estiver nesta tela antes de reabrir.':'Falha no salvamento local. Mantenha a página aberta e exporte o relatório.';dirty=true;refreshSaveStatus();return false}}
+function captureDraft(){if(tab==='Pessoas'&&$('personForms')){const tail=(drafts.Pessoas||[]).slice(1);const current=Object.fromEntries(personKeys.map(k=>[k,$(k+'-0').value]));drafts.Pessoas=personHasDraft(0)||tail.length?[current,...tail]:null}else if(tab==='Documentos'&&$('dn')){drafts.Documentos=['dr','dn','dproto','dd'].some(k=>$(k).value.trim())||$('ds').value!=='Recebido'||$('dh').value!==$('dh').defaultValue?Object.fromEntries(docKeys.map(k=>[k,$(k).value])):null}}
+function advancePersonDraft(){const tail=(drafts.Pessoas||[]).slice(1);drafts.Pessoas=tail.length?tail:null}
+function restoreDraft(){if(tab==='Pessoas'&&drafts.Pessoas?.length){const d=drafts.Pessoas[0];for(const k of personKeys)if($(k+'-0')&&typeof d[k]==='string')$(k+'-0').value=k==='pg'?d[k].trim():d[k];if(d.cadg==='Realizada')$('cadg-0').value='';syncCadgFields(0);syncPersonFields(0)}else if(tab==='Documentos'&&drafts.Documentos){for(const k of docKeys)if($(k)&&typeof drafts.Documentos[k]==='string')$(k).value=drafts.Documentos[k]}}
+function save(){dirty=true;if(!persist())$('feedback').textContent='Confira o aviso de falha no salvamento local. Exporte antes de fechar.';else $('feedback').textContent=''}
+function discardDraft(){if(!['Pessoas','Documentos'].includes(tab))return;if(!confirm('Descartar os campos ainda não registrados desta seção?'))return;if(tab==='Pessoas')advancePersonDraft();else drafts[tab]=null;save();render()}
+function draftPending(){return Boolean(drafts.Pessoas||drafts.Documentos)}
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+window.addEventListener('storage',e=>{if(e.key===STORAGE_KEY&&e.newValue!==lastRaw){conflict=true;storageProblem='Rascunho alterado em outra aba. Exporte os dados desta tela e reabra o sistema antes de editar novamente.';dirty=true;refreshSaveStatus()}});
+const serviceShifts=new Map([
+  ['1',{label:'1º turno',start:'08:00',end:'20:00',overnight:false}],
+  ['2',{label:'2º turno',start:'20:00',end:'08:00',overnight:true}]
+]);
+function followingDate(date){
+  if(!date)return '';
+  const next=new Date(date+'T00:00:00Z');
+  next.setUTCDate(next.getUTCDate()+1);
+  return next.toISOString().slice(0,10);
+}
+function inferShift(a){
+  if(!a.ini||!a.fim)return '';
+  for(const [id,shift] of serviceShifts){
+    if(a.hi===shift.start&&a.hf===shift.end&&a.fim===(shift.overnight?followingDate(a.ini):a.ini))return id;
+  }
+  return '';
+}
+function shiftLabel(a){
+  return serviceShifts.get(a.turno)?.label||'';
+}
+function shiftRange(a){
+  return [horaBR(a.hi),horaBR(a.hf)].filter(Boolean).join(' às ');
+}
+function shiftFields(){
+  const options=[['','Selecione o turno'],...Array.from(serviceShifts,([id,shift])=>[id,shift.label])];
+  return field('Data de início do turno','ini','date')
+    +'<div class="field"><label for="f-turno">Turno de serviço</label><select id="f-turno" onchange="set(\'turno\',this.value)">'+options.map(([id,label])=>'<option value="'+id+'"'+(id===s.turno?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></div>'
+    +field('Hora inicial','hi','time')+field('Data final','fim','date')+field('Hora final','hf','time');
+}
+function set(k,v){s[k]=v;save()}function sr(i,k,v){s.rot[i][k]=v;save()}function sp(i,k,v){captureDraft();s.people[i][k]=v;save();render()}function sd(i,k,v){s.docs[i][k]=v;save()}function go(t){captureDraft();tab=t;render();if(auto)persist();window.scrollTo(0,0)}const nav=['Início','Serviço','Rotina','Pessoas','Documentos','Alterações','Conferência','Finalizar','Histórico'];function field(label,k,type='text',full=false){return `<div class="field ${full?'wide':''}"><label for="f-${k}">${label}</label>${type==='textarea'?`<textarea id="f-${k}" oninput="set('${k}',this.value)">${esc(s[k])}</textarea>`:`<input autocomplete="off" id="f-${k}" type="${type}" value="${esc(s[k])}" oninput="set('${k}',this.value)">`}</div>`}function entry(label,id,type='text',val=''){return `<div class="field"><label for="${id}">${label}</label><input autocomplete="off" id="${id}" type="${type}" value="${esc(val)}"></div>`}function select(label,id,options){return `<div class="field"><label for="${id}">${label}</label><select id="${id}">${options.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select></div>`}const rankChoices=['Subten PM','1º Sgt PM','2º Sgt PM','3º Sgt PM','Cb PM','Sd PM','Al Sd PM','Al Cb PM','Al Sgt PM'];
+const visitorRankChoices=['Cel PM','Ten Cel PM','Maj PM','Cap PM','1º Ten PM','2º Ten PM','Asp Of PM','Al Of PM',...rankChoices];
+function rankOptions(current='',militaryVisitor=false){const v=String(current??'').trim(),ranks=militaryVisitor?visitorRankChoices:rankChoices;const choices=[['',militaryVisitor?'Selecione o posto / graduação':'Selecione a graduação'],...ranks.map(r=>[r,r])];if(v&&!ranks.includes(v))choices.push([v,v+' (registro anterior)']);return choices}
+function rankField(label,k){const current=String(s[k]??'').trim();return `<div class="field"><label for="f-${k}">${esc(label)}</label><select id="f-${k}" onchange="set('${k}',this.value)">${rankOptions(current).map(([v,l])=>`<option value="${esc(v)}" ${v===current?'selected':''}>${esc(l)}</option>`).join('')}</select></div>`}
+function panel(title,content){return `<section class="panel"><h2>${title}</h2>${content}</section>`}function pending(a=s){return a.rot.filter(r=>r.status==='P').length+a.docs.filter(d=>d.situacao==='Pendente').length+a.people.filter(p=>!p.saida||(p.cracha&&p.devolucao!=='Sim'&&p.devolucao!=='NA')).length+a.people.filter(p=>cadgNeedsReview(p)).length}function militaryName(rank,name){return [rank,name].map(v=>String(v??'').trim()).filter(Boolean).join(' ')}function militaryIdentity(rank,name,mat){const id=String(mat??'').trim();return militaryName(rank,name)+(id?' — Matr. '+id:'')}function signatureName(a){return [a.resp,a.respGrad].map(v=>String(v??'').trim().toLocaleUpperCase('pt-BR')).filter(Boolean).join(' - ')}function signatureMat(a){return 'Matrícula: '+String(a.respMat??'').trim()}function personName(p){return militaryName(p.cat==='PM'?p.grad:'',p.nome)}function validate(){let a=[];for(let [k,l] of Object.entries({num:'Número',ini:'Data inicial',hi:'Hora inicial',fim:'Data final',hf:'Hora final',anterior:'Nome do militar anterior',anteriorGrad:'Posto/graduação do militar anterior',resp:'Nome do responsável',respMat:'Matrícula do responsável',respGrad:'Posto/graduação do responsável',prox:'Nome do substituto',proxGrad:'Posto/graduação do substituto',mat:'Alterações de material',pes:'Alterações de pessoal',alt:'Outras alterações'}))if(!s[k]?.trim())a.push(l);if(s.num.trim()&&!/^\d+(?:\s*[/_-]\s*\d{4})?$/.test(s.num.trim())&&!/^TESTE-\d+\/\d{4}$/.test(s.num.trim()))a.push('Número da Parte Diária inválido');if(!serviceShifts.has(s.turno))a.push('Turno de serviço');if(draftPending())a.push('Cadastros ainda não registrados: '+[drafts.Pessoas?'Pessoas':'',drafts.Documentos?'Documentos':''].filter(Boolean).join(' e ')+'. Registre ou descarte os campos antes de finalizar.');if(s.ini&&s.hi&&s.fim&&s.hf&&s.ini+'T'+s.hi>=s.fim+'T'+s.hf)a.push('Período final deve ser posterior ao inicial');s.rot.forEach((r,i)=>{if(!r.status||r.status==='P'&&!r.obs.trim())a.push('Rotina: '+activities[i])});return a}
+
+const routineInstruction="O Permanência deverá realizar as atividades abaixo durante o serviço, garantindo a atualização das planilhas de controle, o atendimento e o encaminhamento das demandas, bem como o registro de eventuais alterações e pendências no campo de observações.";
+const personKeys=['pn','pd','pc','pg','pp','ps','pa','pb','pe','cadg','cadgObs'];
+function personForm(i){const id=k=>k+'-'+i;return `<section class="person-card" data-person-index="${i}"><h3>Novo cadastro de entrada</h3><div class="fields">${entry('Nome completo',id('pn'))}${entry('Documento / matrícula',id('pd'))}${select('Categoria',id('pc'),[['V','Visitante'],['PS','Prestador de serviço'],['PM','Militar de outra unidade']]).replace('<select ','<select onchange="syncPersonFields('+i+')" ')}<div id="rankWrap-${i}" hidden style="display:none">${select('Posto / graduação do militar',id('pg'),rankOptions(drafts.Pessoas?.[i]?.pg,true))}</div><div id="serviceWrap-${i}" hidden style="display:none">${entry('Qual a prestação de serviço?',id('ps'))}</div>${entry('Placa / prefixo',id('pp'))}${entry('Destino / autorização',id('pa'))}${entry('Crachá nº',id('pb'))}${entry('Entrada',id('pe'),'time',time())}${select('Checagem no CADG — OBRIGATÓRIO',id('cadg'),[['','Selecione'],['Sem alterações','Sem alterações'],['Com alterações','Com alterações'],['Pendente','Pendente / indisponível'],['NA','Não aplicável (justificar)']]).replace('<div class="field">','<div class="field cadg-required">').replace('<select ','<select required aria-required="true" onchange="syncCadgFields('+i+')" ')}<div class="field wide" id="cadgDetail-${i}" hidden style="display:none"><label for="${id('cadgObs')}" id="cadgDetailLabel-${i}">Qual alteração? / providências adotadas</label><textarea id="${id('cadgObs')}" autocomplete="off"></textarea></div></div></section>`}
+function syncPersonFields(i){
+  syncMilitaryFields(i);
+  const service=$('pc-'+i).value==='PS';
+  $('serviceWrap-'+i).hidden=!service;
+  $('serviceWrap-'+i).style.display=service?'':'none';
+  $('ps-'+i).required=service;
+}
+function syncMilitaryFields(i){const wrap=$('rankWrap-'+i),input=$('pg-'+i);if(!wrap||!input)return;const military=$('pc-'+i)?.value==='PM';wrap.hidden=!military;wrap.style.display=military?'':'none';input.required=military}function syncCadgFields(i){const status=$('cadg-'+i)?.value||'',wrap=$('cadgDetail-'+i),label=$('cadgDetailLabel-'+i),obs=$('cadgObs-'+i);if(!wrap||!label||!obs)return;wrap.hidden=!['Com alterações','Pendente','NA'].includes(status);wrap.style.display=wrap.hidden?'none':'';label.textContent=status==='Com alterações'?'Qual alteração? / Providências adotadas':'Justificativa da pendência ou não aplicabilidade';obs.required=!wrap.hidden;if(status==='Sem alterações')obs.value=''}
+function personHasDraft(i){return ['pn','pd','pg','pp','ps','pa','pb','cadg','cadgObs'].some(k=>$(k+'-'+i)?.value.trim())||$('pc-'+i)?.value!=='V'||($('pe-'+i)?.value!==$('pe-'+i)?.defaultValue)}
+function personCount(){return $('personForms')?.children.length||0}
+
+function dashboardIcon(name){
+  const paths={
+    home:'<path d="m3 10 9-7 9 7M5 9v11h5v-6h4v6h5V9"/>',
+    clipboard:'<rect x="5" y="4" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1"/><path d="m8 12 2 2 5-5m-6 8h6"/>',
+    users:'<path d="M2 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2m1-6a4 4 0 0 1 5 4v2"/><circle cx="9" cy="8" r="4"/><path d="M17 4a4 4 0 0 1 0 8"/>',
+    file:'<path d="M6 21h12a1 1 0 0 0 1-1V8l-6-6H6a1 1 0 0 0-1 1v17a1 1 0 0 0 1 1Zm7-19v6h6M8 12h8m-8 4h8"/>',
+    warning:'<path d="M10.3 4.5 2.6 18a1.5 1.5 0 0 0 1.3 2.2H20a1.5 1.5 0 0 0 1.3-2.2L13.6 4.5a1.9 1.9 0 0 0-3.3 0ZM12 9v4m0 3h.01"/>',
+    arrows:'<path d="M4 10a8 8 0 0 1 14-4l2 2m0-5v5h-5M20 14a8 8 0 0 1-14 4l-2-2m0 5v-5h5"/>',
+    chart:'<path d="M4 21v-5m5 5V11m5 10V7m5 14V3" stroke-width="3"/>'
+  };
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'+paths[name]+'</svg>';
+}
+function homeDashboard(){
+  const modules=[
+    ['Serviço','Parte Diária','Identificação e período do serviço','clipboard',''],
+    ['Pessoas','Entrada e saída de pessoas','Cadastro, autorização e controle de acesso','users','dashboard-tile--green'],
+    ['Documentos','Protocolo de documentos','Recebimento, registro e encaminhamento','file',''],
+    ['Alterações','Alterações e pendências','Material, pessoal e observações','warning','dashboard-tile--wide dashboard-tile--green'],
+    ['Finalizar','Passagem de serviço','Conferência e geração da Parte Diária','arrows','dashboard-tile--wide']
+  ];
+  const metrics=[
+    ['Visitantes',s.people.filter(p=>p.cat==='V').length,'users',''],
+    ['Documentos registrados',s.docs.length,'file','dashboard-metric--green'],
+
+  ];
+  return `<div class="hero"><div class="hero-content">
+    <h1>SIGEP – <span>5º BPM</span></h1>
+    <p>Sistema Integrado de Gestão da Permanência</p>
+    <section class="glass home-dashboard">
+      <div class="dashboard-head">
+        <span class="dashboard-icon dashboard-icon--home">${dashboardIcon('home')}</span>
+        <div><h2>Bem-vindo ao SIGEP</h2><p>Sistema administrativo do 5º BPM · Coxim/MS</p></div>
+        <button class="dashboard-routine" onclick="go('Rotina')">Rotina do serviço</button>
+      </div>
+      <div class="dashboard-tiles">
+        ${modules.map(([target,label,description,icon,variant])=>`<button class="dashboard-tile ${variant}" onclick="go('${target}')">
+          <span class="dashboard-icon">${dashboardIcon(icon)}</span><span><strong>${label}</strong><small>${description}</small></span><span class="dashboard-arrow" aria-hidden="true">›</span>
+        </button>`).join('')}
+      </div>
+      <section class="dashboard-summary">
+        <div class="dashboard-summary-head"><h3><span class="dashboard-icon">${dashboardIcon('chart')}</span>Resumo do turno</h3>
+          ${storedTime?`<small>Último salvamento: ${esc(new Date(storedTime).toLocaleString('pt-BR'))}</small>`:''}
+        </div>
+        <div class="dashboard-metrics">
+          ${metrics.map(([label,count,icon,variant])=>`<div class="dashboard-metric ${variant}"><span class="dashboard-icon">${dashboardIcon(icon)}</span><span>${label}<strong>${count}</strong></span></div>`).join('')}
+        </div>
+      </section>
+      <details class="home-intro"><summary>Orientações de uso</summary><p style="margin:0 0 7px;font-size:inherit;line-height:inherit;color:inherit;font-weight:400;text-align:left">O SIGEP – Sistema Integrado de Gestão da Permanência do 5º BPM – é uma ferramenta de apoio à rotina do Permanência, desenvolvida para facilitar a organização, o acompanhamento e o registro das atividades durante o serviço.</p><p style="margin:0 0 7px;font-size:inherit;line-height:inherit;color:inherit;font-weight:400;text-align:left">Ao longo do turno, utilize o sistema para auxiliar no controle das rotinas, da entrada e saída de pessoas, do protocolo de documentos e das alterações e pendências. As informações são salvas automaticamente no navegador.</p><p style="margin:0 0 7px;font-size:inherit;line-height:inherit;color:inherit;font-weight:400;text-align:left">Ao término do serviço, basta conferir e finalizar os registros para gerar a Parte Diária nos formatos Word e PDF, para assinatura e encaminhamento.</p><p style="margin:0 0 7px;font-size:inherit;line-height:inherit;color:inherit;font-weight:400;text-align:left">Mantenha os registros atualizados ao longo do turno para facilitar a passagem de serviço e dar continuidade às atividades.</p></details>
+    </section>
+  </div></div>
+  <div class="actions"><button class="secondary" onclick="go('Histórico')">Histórico de serviços</button><button class="secondary" onclick="$('reference').showModal()">Ver imagem de referência aprovada</button><button class="secondary" onclick="example()">Carregar exemplo fictício</button></div>`;
+}
+function render(){ $('nav').innerHTML=nav.map(n=>`<button class="${tab===n?'active':''}" onclick="go('${n}')">${n}</button>`).join('');let h='';if(tab==='Início')h=homeDashboard();
+if(tab==='Serviço')h=panel('Identificação da Parte Diária',`<p class="muted">Informe as datas e os horários do serviço conforme o turno realizado.</p><div class="fields">${field('Número da Parte Diária (sem o ano)','num')}${rankField('Posto / graduação do permanência responsável','respGrad')}${field('Nome do permanência responsável','resp')}${field('Matrícula do permanência responsável','respMat')}${shiftFields()}${rankField('Posto / graduação do militar anterior','anteriorGrad')}${field('Assumi o serviço de (nome)','anterior')}${field('Matrícula do militar anterior (opcional)','anteriorMat')}</div><button onclick="go('Rotina')">Continuar</button>`);
+if(tab==='Rotina')h=panel('1. Rotina do serviço',`<p class="form-instruction">${esc(routineInstruction)}</p><p class="muted">C: cumprida · P: pendente · NA: não aplicável. Justifique pendências. Não duplique registro operacional.</p><div class="scroll"><table><thead><tr><th>Atividade</th><th>C / P / NA</th><th>Observações</th></tr></thead><tbody>${s.rot.map((r,i)=>`<tr><td>${activities[i]}</td><td><select aria-label="Situação da atividade ${i+1}" onchange="sr(${i},'status',this.value)">${['','C','P','NA'].map(v=>`<option ${v===r.status?'selected':''} value="${v}">${v||'Selecione'}</option>`).join('')}</select></td><td><input autocomplete="off" aria-label="Observações da atividade ${i+1}" value="${esc(r.obs)}" oninput="sr(${i},'obs',this.value)"></td></tr>`).join('')}</tbody></table></div>`);
+if(tab==='Pessoas')h=panel('2. Entrada e saída de pessoas',`<p class="form-instruction">O Permanência deverá controlar e registrar a entrada e a saída de visitantes, prestadores de serviço e militares de outras unidades, conferindo a identificação, o destino e a autorização de ingresso, realizando a checagem obrigatória no CADG e garantindo o controle da entrega e da devolução dos crachás.</p><p class="muted">Conforme o modelo: V (visitante), PS (prestador de serviço), PM (militar de outra unidade). Consulta ao SIGO somente para V e PS, pelos meios institucionais autorizados. Indique a autorização de ingresso. A checagem no CADG é uma confirmação manual separada, pelos meios autorizados; não há integração nem decisão automática de ingresso.</p><div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin-bottom:14px"><div class="stat">Total de ingressos<b>${s.people.length}</b></div><div class="stat">Visitantes<b>${s.people.filter(p=>p.cat==='V').length}</b></div><div class="stat">Prestadores<b>${s.people.filter(p=>p.cat==='PS').length}</b></div><div class="stat">Militares<b>${s.people.filter(p=>p.cat==='PM').length}</b></div></div><p class="muted">Cadastre uma pessoa por vez. O total aumenta automaticamente após registrar a entrada. Em seguida, preencha o próximo cadastro.</p>${drafts.Pessoas?.length>1?`<p class="notice">Há ${drafts.Pessoas.length} cadastros em edição recuperados da versão anterior. Registre ou descarte cada um para avançar.</p>`:''}<div id="personForms" class="person-forms">${personForm(0)}</div><p class="muted">Registre somente o resultado da checagem e, se houver alteração, a informação estritamente necessária e as providências autorizadas. Não transcreva antecedentes, dados de terceiros ou informações sigilosas do CADG.</p><div class="actions"><button onclick="addPerson()">Registrar entrada</button><button class="secondary" onclick="discardDraft()">Limpar cadastro em edição</button></div><h3>Registros do serviço (${s.people.length})</h3><div class="scroll"><table><thead><tr><th>Nome / categoria</th><th>Destino / autorização</th><th>Crachá</th><th>Entrada</th><th>Saída</th><th>Devolução</th><th>Checagem CADG</th><th>Ação</th></tr></thead><tbody>${s.people.map((p,i)=>`<tr><td>${esc(personName(p))} · ${esc(p.cat)}<br><small>${esc(p.doc)} ${esc(p.placa)}</small>${p.prestacao?`<br><small>${esc(p.prestacao)}</small>`:''}</td><td><input aria-label="Destino / autorização" value="${esc(p.destino)}" onchange="sp(${i},'destino',this.value)"></td><td>${esc(p.cracha)}</td><td>${esc(p.entrada)}</td><td><input autocomplete="off" type="time" aria-label="Saída" value="${esc(p.saida)}" onchange="sp(${i},'saida',this.value)">${!p.saida?`<button onclick="sp(${i},'saida',time())">Saída agora</button>`:''}</td><td><select aria-label="Devolução" onchange="sp(${i},'devolucao',this.value)">${['','Sim','Não','NA'].map(v=>`<option ${v===p.devolucao?'selected':''}>${v}</option>`).join('')}</select></td><td>${esc(cadgLabel(p))}<br><small>${esc(p.cadgHora||'')} ${esc(p.cadgObs||'')}</small>${`<button class="secondary" onclick="confirmCadg(${i})">${cadgNeedsReview(p)?'Informar resultado':'Atualizar checagem'}</button>`}</td><td><button class="secondary" onclick="remove('people',${i})">Excluir</button></td></tr>`).join('')}</tbody></table></div>`);
+if(tab==='Documentos')h=panel('3. Protocolo de documentos oficiais',`<p class="form-instruction">O Permanência deverá realizar o controle e o registro de todos os documentos oficiais recebidos durante o serviço, garantindo a correta identificação, o número do protocolo, o encaminhamento ao setor responsável e a conferência do recebimento, registrando eventuais pendências para conhecimento do seu substituto.</p><div class="fields">${entry('Hora','dh','time',time())}${entry('Remetente / identificação','dr')}${entry('Tipo de documento','dn')}${entry('Número do protocolo','dproto')}${entry('Destinatário / setor','dd')}${select('Situação','ds',[['Recebido','Recebido'],['Entregue','Entregue'],['Pendente','Pendente']])}</div><div class="actions"><button onclick="addDoc()">Adicionar documento</button><button class="secondary" onclick="discardDraft()">Limpar cadastro em edição</button></div><h3>Documentos registrados (${s.docs.length})</h3><div class="scroll"><table><thead><tr><th>Hora</th><th>Remetente</th><th>Tipo de documento</th><th>Nº do protocolo</th><th>Setor</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${s.docs.map((d,i)=>`<tr><td>${esc(d.hora)}</td><td>${esc(d.remetente)}</td><td>${esc(d.documento)}</td><td>${esc(d.protocolo||'—')}</td><td>${esc(d.destino)}</td><td><select onchange="sd(${i},'situacao',this.value)">${['Recebido','Entregue','Pendente'].map(v=>`<option ${v===d.situacao?'selected':''}>${v}</option>`).join('')}</select></td><td><button class="secondary" onclick="remove('docs',${i})">Excluir</button></td></tr>`).join('')}</tbody></table></div>`);
+if(tab==='Alterações')h=panel('4. Alterações e conferência do serviço',`${field('Material','mat','textarea')}${field('Pessoal (alterações)','pes','textarea')}${field('Outras alterações','alt','textarea')}${field('Observação do Permanência (opcional)','observacao','textarea')}${field('Pendências / conferências (opcional)','pendencias','textarea')}${field('Providência para o próximo turno (opcional)','providencia','textarea')}<button class="secondary" onclick="for(let k of ['mat','pes','alt'])if(!s[k])set(k,'Sem alteração.');render()">Preencher campos vazios como sem alteração (após conferência)</button>`);
+if(tab==='Finalizar'){h=panel('5. Passagem de serviço',`<p class="form-instruction">Ao término do serviço, o Permanência deverá conferir todas as informações registradas no sistema, pois os dados inseridos durante o turno serão utilizados automaticamente na elaboração da Parte Diária. Após a conferência, deverá realizar o download da Parte Diária, garantindo o armazenamento do documento para posterior assinatura e encaminhamento ao setor responsável. Somente após salvar o documento e repassar as alterações e pendências ao seu substituto, o Permanência deverá encerrar o serviço no sistema, guardando uma cópia no histórico local. O download é indispensável para preservar os registros antes de iniciar um novo turno.</p><div class="fields">${rankField('Posto / graduação do substituto legal','proxGrad')}${field('Nome do substituto legal','prox')}${field('Matrícula do substituto legal (opcional)','proxMat')}</div><p>Fiz a passagem do serviço ao meu substituto legal, com as alterações e pendências registradas nesta parte diária e demais ordens em vigor.</p><button type="button" class="secondary" onclick="go('Conferência')">Abrir conferência</button><div class="actions"><button onclick="exportWord()">Gerar parte diária em Word</button><button class="secondary" onclick="preview()">Conferir / imprimir PDF</button><button class="secondary" onclick="emailReport()">Abrir no Gmail</button><button class="danger" onclick="newShift()">Encerrar e guardar no histórico</button></div><p class="muted">Salve a Parte Diária e use Abrir no Gmail. Na nova mensagem, informe o destinatário, anexe o arquivo salvo e envie.</p>`)}
+if(tab==='Conferência')h=panel('Conferência do serviço','<div id="conferencia"></div>');
+if(tab==='Histórico')h=historyPanel();$('app').innerHTML=h;restoreDraft();refreshSaveStatus()}
+const val=id=>$(id).value.trim();function cadgLabel(p){return p.cadg==='NA'?'Não aplicável':p.cadg==='Realizada'?'Realizada — resultado não informado':p.cadg||''}
+function cadgNeedsReview(p){return !p.cadg||p.cadg==='Pendente'||p.cadg==='Realizada'||(p.cadg==='Com alterações'&&!p.cadgObs?.trim())}
+function cadgStamp(){return localDate().split('-').reverse().join('/')+' '+time()}
+function confirmCadg(i){captureDraft();const p=s.people[i];const options=['Sem alterações','Com alterações','Pendente','NA'];const old=options.indexOf(p.cadg);const answer=prompt('Resultado da checagem manual no CADG de '+p.nome+':\n1 — Sem alterações\n2 — Com alterações\n3 — Pendente / indisponível\n4 — Não aplicável',old>=0?String(old+1):'');if(answer===null)return;const status=options[Number(answer.trim())-1];if(!status||!['1','2','3','4'].includes(answer.trim()))return alert('Selecione 1, 2, 3 ou 4.');let obs='';if(status!=='Sem alterações'){const detail=prompt(status==='Com alterações'?'Qual alteração? Informe apenas o necessário e as providências autorizadas. Não inclua dados sigilosos.':'Justifique a pendência ou não aplicabilidade.',p.cadgObs||'');if(detail===null)return;obs=detail.trim();if(!obs)return alert('Preencha a informação solicitada.')}p.cadg=status;p.cadgObs=obs;p.cadgHora=['Sem alterações','Com alterações'].includes(status)?cadgStamp():'';save();render()}
+function addPerson(){let batch=[];for(let i=0;i<Math.min(1,personCount());i++){const read=k=>val(k+'-'+i);const cadg=read('cadg'),cadgObs=cadg==='Sem alterações'?'':read('cadgObs');if(!read('pn')||!read('pa')||!read('pe')){alert('Pessoa '+(i+1)+': preencha nome, destino/autorização e entrada.');$('pn-'+i).focus();return}if(read('pc')==='PS'&&!read('ps')){alert('Informe qual a prestação de serviço.');$('ps-'+i).focus();return}if(read('pc')==='PM'&&!read('pg')){alert('Pessoa '+(i+1)+': informe o posto ou graduação do militar.');$('pg-'+i).focus();return}if(!['Sem alterações','Com alterações','Pendente','NA'].includes(cadg)){alert('Pessoa '+(i+1)+': a checagem no CADG é obrigatória. Selecione uma opção.');$('cadg-'+i).focus();return}if(cadg!=='Sem alterações'&&!cadgObs){alert('Pessoa '+(i+1)+': '+(cadg==='Com alterações'?'informe qual alteração e as providências adotadas.':'justifique a pendência ou a não aplicabilidade.'));$('cadgObs-'+i).focus();return}batch.push({nome:read('pn'),doc:read('pd'),cat:read('pc'),prestacao:read('pc')==='PS'?read('ps'):'',grad:read('pc')==='PM'?read('pg'):'',placa:read('pp'),destino:read('pa'),cracha:read('pb'),entrada:read('pe'),saida:'',devolucao:'',cadg,cadgObs,cadgHora:['Sem alterações','Com alterações'].includes(cadg)?cadgStamp():''})}if(!batch.length)return;s.people.push(...batch);advancePersonDraft();save();render();$('feedback').textContent='Entrada registrada. Total de ingressos: '+s.people.length+'. Preencha o próximo cadastro.'}function documentIdentity(d){return [d.documento,d.protocolo?'Protocolo nº '+d.protocolo:''].filter(Boolean).join('\n')}function addDoc(){if(!val('dn')||!val('dh')||!val('dr')||!val('dd'))return alert('Preencha hora, remetente, tipo de documento e setor.');s.docs.push({hora:val('dh'),remetente:val('dr'),documento:val('dn'),protocolo:val('dproto'),destino:val('dd'),situacao:val('ds')});drafts.Documentos=null;save();render()}function remove(k,i){captureDraft();if(confirm('Excluir este registro?')){s[k].splice(i,1);save();render()}}function newShift(){
+  captureDraft();
+  if(!confirm('Confirma que a Parte Diária foi conferida e salva? O serviço será guardado no histórico deste navegador e o formulário será liberado para o próximo turno.'))return;
+  try{
+    if(conflict||localStorage.getItem(STORAGE_KEY)!==lastRaw){conflict=true;throw Error('Conflito de rascunho')}
+    const now=new Date().toISOString();
+    const entry={id:crypto.randomUUID(),closedAt:now,state:JSON.parse(JSON.stringify(s))};
+    const nextHistory=[...history,entry];
+    const nextState=blank();
+    const nextDrafts={Pessoas:null,Documentos:null};
+    const raw=JSON.stringify({version:1,state:nextState,drafts:nextDrafts,tab:'Histórico',savedAt:now,history:nextHistory});
+    localStorage.setItem(STORAGE_KEY,raw);
+    s=nextState;drafts=nextDrafts;history=nextHistory;lastRaw=raw;
+    storedTime=now;dirty=false;auto=true;storageProblem='';activeReport=null;tab='Histórico';
+    render();
+    $('feedback').textContent='Serviço encerrado e guardado no histórico local. O formulário está disponível para o próximo turno.';
+  }catch(e){
+    storageProblem=conflict
+      ?'Outra aba alterou o rascunho. Confira os dados antes de reabrir o sistema.'
+      :'Não foi possível guardar o serviço. O formulário foi mantido. Exporte a Parte Diária e confira o espaço disponível no navegador.';
+    refreshSaveStatus();
+    alert(storageProblem);
+  }
+}
+function historyPanel(){
+  const rows=history.map((entry,index)=>({entry,index})).reverse();
+  return panel('Histórico de serviços encerrados',
+    '<p>Consulte as partes dos turnos encerrados e gere novamente o Word ou o PDF.</p>'
+    +'<p class="muted">Os serviços ficam neste navegador e perfil. Limpar os dados do site ou trocar de navegador pode remover o acesso ao histórico. Mantenha os documentos exportados no local institucional.</p>'
+    +(rows.length?'<div class="scroll"><table><thead><tr><th>Parte / turno</th><th>Período</th><th>Responsável</th><th>Encerramento</th><th>Documentos</th></tr></thead><tbody>'
+      +rows.map(({entry,index})=>'<tr><td>'+esc(partNumber(entry.state))+'<br>'+esc(shiftLabel(entry.state))+'</td><td>'+esc(dateBR(entry.state.ini))+' a '+esc(dateBR(entry.state.fim))+'</td><td>'+esc(militaryIdentity(entry.state.respGrad,entry.state.resp,entry.state.respMat))+'</td><td>'+esc(new Date(entry.closedAt).toLocaleString('pt-BR'))+'</td><td><div class="actions"><button onclick="exportHistoryWord('+index+')">Baixar Word</button><button class="secondary" onclick="previewHistory('+index+')">Consultar / PDF</button></div></td></tr>').join('')
+      +'</tbody></table></div>':'<p>Nenhum serviço encerrado neste navegador.</p>')
+    +'<div class="actions"><button onclick="go(\'Serviço\')">Preencher próximo serviço</button></div>');
+}
+function exportHistoryWord(index){
+  const entry=history[index];
+  if(entry)exportWord(JSON.parse(JSON.stringify(entry.state)));
+}
+function previewHistory(index){
+  const entry=history[index];
+  if(entry)preview(JSON.parse(JSON.stringify(entry.state)));
+}
+function hasDraft(){captureDraft();return tab==='Pessoas'?Boolean(drafts.Pessoas):tab==='Documentos'?Boolean(drafts.Documentos):false}
+document.addEventListener('input',()=>{captureDraft();save()});
+document.addEventListener('change',()=>{captureDraft();save()});
+function example(){if(!confirm('Substituir o rascunho por um exemplo fictício?'))return;drafts={Pessoas:null,Documentos:null};s={...blank(),num:'01',turno:'1',ini:'2026-12-28',hi:'08:00',fim:'2026-12-28',hf:'20:00',anterior:'Exemplo A',anteriorGrad:'Sd PM',anteriorMat:'000001',resp:'Exemplo B',respGrad:'Cb PM',respMat:'000000',prox:'Exemplo C',proxGrad:'3º Sgt PM',proxMat:'000002',mat:'Sem alteração.',pes:'Sem alteração.',alt:'Sem alteração.',rot:activities.map((a,i)=>({status:i===4?'NA':'C',obs:i===4?'Não aplicável ao período de teste.':''})),people:[{nome:'Visitante fictício',doc:'TESTE',cat:'V',placa:'',destino:'Administrativo / autorização fictícia',cracha:'03',entrada:'08:15',saida:'09:20',devolucao:'Sim',cadg:'Sem alterações',cadgObs:'',cadgHora:'28/12/2026 08:14 (teste)'}],docs:[{hora:'10:30',remetente:'Setor fictício',documento:'Ofício',protocolo:'TESTE/01',destino:'Administrativo',situacao:'Entregue'}]};save();render()}
+// DOCX: reuse all original package parts, replace only document.xml; ZIP stored with CRC32.
+const NS='http://schemas.openxmlformats.org/wordprocessingml/2006/main',E=new TextEncoder(),D=new TextDecoder();const b64=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));const children=(el,tag)=>Array.from(el.children).filter(x=>x.namespaceURI===NS&&x.localName===tag);function txt(el){return Array.from(el.getElementsByTagNameNS(NS,'t')).map(t=>t.textContent).join('')}function write(el,value,keep=0){let ts=Array.from(el.getElementsByTagNameNS(NS,'t'));if(!ts.length){let p=el.localName==='p'?el:el.getElementsByTagNameNS(NS,'p')[0];if(!p)throw Error('Sem parágrafo no modelo');let r=p.ownerDocument.createElementNS(NS,'w:r'),t=p.ownerDocument.createElementNS(NS,'w:t');r.appendChild(t);p.appendChild(r);ts=[t]}let v=String(value??'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'');ts.forEach((t,i)=>{if(i<keep)return;t.textContent=i===keep?v.split('\n')[0]:'';if(i===keep&&v.includes('\n')){let after=t;for(const line of v.split('\n').slice(1)){let br=t.ownerDocument.createElementNS(NS,'w:br'),next=t.cloneNode(false);next.textContent=line;next.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');after.after(br,next);after=next}}t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve')})}function writePersonIdentification(cell,identification){
+  const paragraph=children(cell,'p')[0];
+  const xml=paragraph.ownerDocument;
+  const originalRun=children(paragraph,'r')[0];
+  const style=originalRun?children(originalRun,'rPr')[0]:null;
+  for(const run of children(paragraph,'r'))run.remove();
+  const parts=[[identification.name+' ',false],[identification.category,true],[identification.service,false]];
+  for(const [value,bold] of parts){
+    if(!value)continue;
+    const run=xml.createElementNS(NS,'w:r');
+    if(style)run.appendChild(style.cloneNode(true));
+    wordRunProperty(run,'b',bold?'1':'0');
+    run.appendChild(xml.createElementNS(NS,'w:t'));
+    paragraph.appendChild(run);
+    write(run,value);
+  }
+}
+function fillRows(table,data){const rows=children(table,'tr');if(!rows.length)throw Error('Tabela sem cabeçalho no modelo');const template=rows[rows.length-1];for(let i=0;i<data.length;i++){let r=rows[i+1];if(!r){r=template.cloneNode(true);table.appendChild(r)}Array.from(r.getElementsByTagNameNS(NS,'trHeight')).forEach(h=>h.remove());children(r,'tc').forEach((c,j)=>{const value=data[i][j]??'';if(typeof value==='object')writePersonIdentification(c,value);else write(c,value)})}for(const r of children(table,'tr').slice(data.length+1))r.remove()}function partNumber(a){
+  const number=String(a.num??'').trim().replace(/\s*[/_-]\s*\d{4}$/,'').trim();
+  const year=String(a.ini??'').slice(0,4);
+  return year&&number?number+'/'+year:number;
+}
+function documentTitle(a){return 'PARTE DIÁRIA DO PERMANÊNCIA Nº '+partNumber(a)+' - '+shiftLabel(a).toLocaleUpperCase('pt-BR')}
+function fileName(a){
+  const number=partNumber(a).replace(/[<>:"/\\|?*\x00-\x1F]/g,'-');
+  const fileDate=date=>dateBR(date).replaceAll('/','-');
+  return 'Parte Diária Permanência '+number+' - '+shiftLabel(a)+' - Serviço de '+fileDate(a.ini)+' a '+fileDate(a.fim);
+}
+function emailReport(){
+  captureDraft();
+  const subject=fileName(s);
+  const body='Prezados,\n\nSegue em anexo a Parte Diária nº '+partNumber(s)+', relativa ao '+shiftLabel(s)+' ('+shiftRange(s)+'), de '+dateBR(s.ini)+' a '+dateBR(s.fim)+'.\n\nRespeitosamente,\n'+signatureName(s);
+  const gmail = 'https://mail.google.com/mail/?view=cm&fs=1&su='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
+  window.open(gmail,'_blank','noopener,noreferrer');
+}
+const dateBR=x=>x?x.split('-').reverse().join('/'):'';const horaBR=x=>x?x.replace(':','h'):'';const months=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];const routineHeaders=['Atividade','Situação','Observações'];
+const peopleHeaders=['Identificação / categoria','Doc./Matr. / placa ou prefixo','Destino / autorização','Checagem CADG','Crachá / devolução','Entrada / saída'];
+const documentHeaders=['Hora','Remetente','Documento / protocolo','Destinatário','Situação / encaminhamento'];
+const followupHeaders=['Pendências / conferências','Providência para o próximo turno'];
+const tableWidths=[[60,13,27],[18,20,15,19,14,14],[10,19,26,20,25],[42,58]];
+function mergeDestination(dest,auth){const a=String(dest??'').trim(),b=String(auth??'').trim();return a&&b&&a!==b?a+' | '+b:a||b}
+function cadgResult(x){return [cadgLabel(x),x.cadgHora,x.cadgObs].filter(Boolean).join('\n')}
+function badgeText(x){
+  if(!x.cracha)return '';
+  return x.cracha+'\n'+({Sim:'Devolvido',Não:'Não devolvido',NA:'Não aplicável'}[x.devolucao]||'A conferir');
+}
+function peopleRows(a){
+  if(!a.people.length)return [['Sem registros de entrada ou saída','','','','','']];
+  return a.people.map(p=>[
+    {name:personName(p),category:'('+p.cat+')',service:p.prestacao?'\nServiço: '+p.prestacao:''},
+    (p.cat==='PM'?'Matr.: ':'Doc.: ')+(p.doc||'')+'\n'+(p.cat==='PM'?'Prefixo: ':'Placa: ')+(p.placa||''),
+    mergeDestination(p.destino,p.autorizacao)||'',
+    cadgResult(p),badgeText(p),horaBR(p.entrada)+'\n'+(p.saida?horaBR(p.saida):'')
+  ]);
+}
+function documentRows(a){
+  return a.docs.length?a.docs.map(x=>[horaBR(x.hora),x.remetente,documentIdentity(x),x.destino,x.situacao]):[['','Sem documentos registrados','','','']];
+}
+function summaryTotal(a){
+  const counts=['V','PS','PM'].map(cat=>a.people.filter(p=>p.cat===cat).length+' '+cat);
+  return a.people.length+' ingressos ('+counts.join(', ')+'); '+a.docs.length+(a.docs.length===1?' documento registrado; ':' documentos registrados; ')+a.rot.filter(r=>r.status==='C').length+'/'+activities.length+' rotinas cumpridas.';
+}
+function followupRows(a){
+  const pending=a.pendencias.trim(),next=a.providencia.trim();
+  return pending||next?[[pending,next]]:[];
+}
+function configureWordTable(table,headers,widths){
+  const xml=table.ownerDocument;
+  const grid=children(table,'tblGrid')[0];
+  const tableProps=children(table,'tblPr')[0];
+  const total=9638;
+  const twips=widths.map(w=>Math.round(w*total/100));
+  twips[twips.length-1]+=total-twips.reduce((a,b)=>a+b,0);
+  children(tableProps,'tblW')[0].setAttributeNS(NS,'w:w',String(total));
+  children(tableProps,'tblW')[0].setAttributeNS(NS,'w:type','dxa');
+  const indent=children(tableProps,'tblInd')[0];
+  if(indent)indent.setAttributeNS(NS,'w:w','0');
+  const align=children(tableProps,'jc')[0];
+  if(align)align.setAttributeNS(NS,'w:val','left');
+  grid.replaceChildren(...twips.map(width=>{
+    const col=xml.createElementNS(NS,'w:gridCol');col.setAttributeNS(NS,'w:w',String(width));return col;
+  }));
+  const rows=children(table,'tr');
+  rows.forEach((row,index)=>{
+    let cells=children(row,'tc');
+    while(cells.length<headers.length){row.appendChild(cells.at(-1).cloneNode(true));cells=children(row,'tc')}
+    for(const cell of cells.slice(headers.length))cell.remove();
+    children(row,'tc').forEach((cell,i)=>{
+      const props=children(cell,'tcPr')[0];
+      const width=children(props,'tcW')[0];
+      width.setAttributeNS(NS,'w:w',String(twips[i]));
+      width.setAttributeNS(NS,'w:type','dxa');
+      const p=children(cell,'p')[0];
+      for(const extra of children(cell,'p').slice(1))extra.remove();
+      setWordSpacing(p,0,0);
+      const pProps=children(p,'pPr')[0];
+      const justify=children(pProps,'jc')[0];
+      if(justify)justify.setAttributeNS(NS,'w:val',index===0||headers===routineHeaders&&i===1||headers===peopleHeaders&&i>=4?'center':'left');
+      for(const run of children(p,'r'))wordRunProperty(run,'sz','18');
+      if(index===0){
+        write(p,headers[i]);
+        for(const run of children(p,'r'))wordRunProperty(run,'b');
+        let shade=children(props,'shd')[0];
+        if(!shade){shade=xml.createElementNS(NS,'w:shd');props.appendChild(shade)}
+        shade.setAttributeNS(NS,'w:fill','E8E8E8');
+      }
+    });
+    for(const height of Array.from(row.getElementsByTagNameNS(NS,'trHeight')))height.remove();
+  });
+}
+function writeSummaryParagraph(p,title,lines,inline){const xml=p.ownerDocument;const props=children(p,'pPr')[0];for(const child of Array.from(p.children))if(child!==props)child.remove();for(const child of children(props,'spacing'))child.remove();for(const child of children(props,'ind'))child.remove();const align=children(props,'jc')[0];align.setAttributeNS(NS,'w:val','left');const spacing=xml.createElementNS(NS,'w:spacing');spacing.setAttributeNS(NS,'w:before','180');spacing.setAttributeNS(NS,'w:after','0');props.insertBefore(spacing,align);const run=(value,bold,br)=>{const r=xml.createElementNS(NS,'w:r');if(bold){const rp=xml.createElementNS(NS,'w:rPr');rp.appendChild(xml.createElementNS(NS,'w:b'));r.appendChild(rp)}if(br)r.appendChild(xml.createElementNS(NS,'w:br'));const t=xml.createElementNS(NS,'w:t');t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');t.textContent=value;r.appendChild(t);p.appendChild(r)};run(title,true,false);lines.forEach((line,i)=>run(inline&&i===0?' '+line:line,false,!inline||i>0))}
+function wordRunProperty(node,tag,value){const xml=node.ownerDocument;let rp=children(node,'rPr')[0];if(!rp){rp=xml.createElementNS(NS,'w:rPr');if(node.localName==='r')node.insertBefore(rp,node.firstChild);else node.appendChild(rp)}let prop=children(rp,tag)[0];if(!prop){prop=xml.createElementNS(NS,'w:'+tag);rp.appendChild(prop)}if(value!==undefined)prop.setAttributeNS(NS,'w:val',value)}
+const routineRows=a=>a.rot.map((r,i)=>[activities[i],r.status,r.obs||'']);
+const routineLegend='C: cumprida; P: pendente; NA: não aplicável.';
+const peopleLegend='V: visitante; PS: prestador de serviço; PM: militar de outra unidade. N/I: não informado. Consulta ao SIGO somente para V e PS.';
+const section4='4. Alterações e conferência do serviço';
+function assumption(a){return 'Assumi o serviço de Permanência do(a) '+militaryIdentity(a.anteriorGrad,a.anterior,a.anteriorMat)+', tomando ciência das alterações, pendências e ordens em vigor.'}
+function handover(a){return 'Fiz a passagem do serviço ao meu substituto legal, '+militaryIdentity(a.proxGrad,a.prox,a.proxMat)+', transmitindo as alterações, pendências e demais ordens em vigor, conforme registrado nesta Parte Diária.'}
+function closingDate(a){const [y,m,d]=a.fim.split('-');return a.fim?'Quartel do 5º BPM, Coxim – MS, '+d+' de '+months[+m-1]+' de '+y+'.':''}
+function setWordSpacing(p,before,after){
+  const props=children(p,'pPr')[0];
+  let spacing=children(props,'spacing')[0];
+  if(!spacing){spacing=p.ownerDocument.createElementNS(NS,'w:spacing');props.insertBefore(spacing,children(props,'jc')[0]||null)}
+  spacing.setAttributeNS(NS,'w:before',String(before));
+  spacing.setAttributeNS(NS,'w:after',String(after));
+}
+function makeDoc(a){
+  const xml=new DOMParser().parseFromString(D.decode(b64(TPL['word/document.xml'])),'application/xml');
+  const body=xml.getElementsByTagNameNS(NS,'body')[0],p=children(body,'p'),t=children(body,'tbl');
+  const margins=children(children(body,'sectPr')[0],'pgMar')[0];
+  for(const side of ['left','right','bottom'])margins.setAttributeNS(NS,'w:'+side,'1134');
+  margins.setAttributeNS(NS,'w:top','1860');
+  write(p[0],documentTitle(a));
+  for(const r of children(p[0],'r'))wordRunProperty(r,'u','single');
+  write(p[2],shiftLabel(a)+' - das '+horaBR(a.hi)+' de '+dateBR(a.ini)+' às '+horaBR(a.hf)+' de '+dateBR(a.fim)+'.',1);
+  write(p[3],assumption(a),1);
+  write(p[5],routineLegend);
+  write(p[7],peopleLegend);
+  t[1].after(p[7]);
+  write(p[9],'3. Protocolo de documentos oficiais');
+  write(p[10],section4);
+  writeSummaryParagraph(p[11],'Material:',[a.mat],true);
+  writeSummaryParagraph(p[12],'Pessoal:',[a.pes],true);
+  writeSummaryParagraph(p[13],'Outras alterações:',[a.alt],true);
+  if(a.observacao.trim())writeSummaryParagraph(p[14],'Observação do Permanência:',[a.observacao.trim()],true);
+  else p[14].remove();
+  writeSummaryParagraph(p[15],'Resumo:',[summaryTotal(a)],true);
+  const followup=followupRows(a);
+  if(followup.length){
+    const table=t[2].cloneNode(true);
+    configureWordTable(table,followupHeaders,tableWidths[3]);
+    fillRows(table,followup);
+    p[15].after(table);
+  }
+  [routineHeaders,peopleHeaders,documentHeaders].forEach((headers,i)=>configureWordTable(t[i],headers,tableWidths[i]));
+  [routineRows(a),peopleRows(a),documentRows(a)].forEach((rows,i)=>fillRows(t[i],rows));
+  children(children(p[17],'pPr')[0],'jc')[0].setAttributeNS(NS,'w:val','both');
+  write(p[17],handover(a));
+  write(p[19],closingDate(a));
+  write(p[20],'_________________________________________\n'+signatureName(a)+'\n'+signatureMat(a));
+  setWordSpacing(p[20],790,0);
+  const dateProps=children(p[19],'pPr')[0];
+  if(!children(dateProps,'keepNext').length)dateProps.insertBefore(xml.createElementNS(NS,'w:keepNext'),children(dateProps,'spacing')[0]||dateProps.firstChild);
+  for(const i of [2,3,5,7,17,19,20])setWordSpacing(p[i],i===20?790:0,i===20?0:40);
+  for(const i of [2,3,11,12,13,14,15,17,19,20])if(p[i].parentNode===body){
+    wordRunProperty(children(p[i],'pPr')[0],'sz','20');
+    for(const run of children(p[i],'r'))wordRunProperty(run,'sz','20');
+  }
+  for(const i of [5,7])children(children(p[i],'pPr')[0],'jc')[0].setAttributeNS(NS,'w:val','left');
+  for(const i of [4,6,9,10,16])setWordSpacing(p[i],100,45);
+  for(const i of [11,12,13,14,15])if(p[i].parentNode===body)setWordSpacing(p[i],0,45);
+  for(const index of [1,8,18,21])p[index].remove();
+  const modified=E.encode(new XMLSerializer().serializeToString(xml));
+  return zip(Object.entries(TPL).map(([name,v])=>[name,name==='word/document.xml'?modified:b64(v)]));
+}
+const ct=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0});function crc(b){let c=0xffffffff;for(let x of b)c=ct[(c^x)&255]^(c>>>8);return (c^0xffffffff)>>>0}function zip(entries){let chunks=[],central=[],offset=0,size=0;for(let [name,b] of entries){let n=E.encode(name),c=crc(b),h=new Uint8Array(30+n.length),v=new DataView(h.buffer);v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint32(14,c,true);v.setUint32(18,b.length,true);v.setUint32(22,b.length,true);v.setUint16(26,n.length,true);h.set(n,30);chunks.push(h,b);let k=new Uint8Array(46+n.length),w=new DataView(k.buffer);w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint32(16,c,true);w.setUint32(20,b.length,true);w.setUint32(24,b.length,true);w.setUint16(28,n.length,true);w.setUint32(42,offset,true);k.set(n,46);central.push(k);size+=k.length;offset+=h.length+b.length}let end=new Uint8Array(22),q=new DataView(end.buffer);q.setUint32(0,0x06054b50,true);q.setUint16(8,entries.length,true);q.setUint16(10,entries.length,true);q.setUint32(12,size,true);q.setUint32(16,offset,true);return new Blob([...chunks,...central,end],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'})}function reportTable(headers,rows,widths){
+  return '<table><colgroup>'+widths.map(w=>'<col style="width:'+w+'%">').join('')+'</colgroup><thead><tr>'+headers.map(label=>'<th>'+esc(label)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(cell=>'<td>'+(cell&&typeof cell==='object'?esc(cell.name)+' <strong>'+esc(cell.category)+'</strong>'+esc(cell.service):esc(cell))+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+}
+function report(a){
+  const followup=followupRows(a);
+  return `<h1>${esc(documentTitle(a))}</h1>
+  <p class="report-period"><b>Período:</b> ${esc(shiftLabel(a))} - das ${esc(horaBR(a.hi))} de ${esc(dateBR(a.ini))} às ${esc(horaBR(a.hf))} de ${esc(dateBR(a.fim))}.</p>
+  <p><b>Assunção de serviço:</b> ${esc(assumption(a))}</p>
+  <h3>1. Rotina do serviço</h3>${reportTable(routineHeaders,routineRows(a),tableWidths[0])}<p class="report-note">${esc(routineLegend)}</p>
+  <h3>2. Entrada e saída de pessoas</h3>${reportTable(peopleHeaders,peopleRows(a),tableWidths[1])}<p class="report-note">${esc(peopleLegend)}</p>
+  <h3>3. Protocolo de documentos oficiais</h3>${reportTable(documentHeaders,documentRows(a),tableWidths[2])}
+  <div class="report-final"><h3>${section4}</h3>
+  <p><b>Material:</b> ${esc(a.mat)}</p><p><b>Pessoal:</b> ${esc(a.pes)}</p><p><b>Outras alterações:</b> ${esc(a.alt)}</p>
+  ${a.observacao.trim()?'<p><b>Observação do Permanência:</b> '+esc(a.observacao.trim())+'</p>':''}
+  <p><b>Resumo:</b> ${esc(summaryTotal(a))}</p>
+  ${followup.length?reportTable(followupHeaders,followup,tableWidths[3]):''}
+  <h3>5. Passagem de serviço</h3><p class="report-handover">${esc(handover(a))}</p>
+  <div class="report-signoff"><p class="report-date">${esc(closingDate(a))}</p><p class="signature">_________________________________________<br><b>${esc(signatureName(a))}</b><br>${esc(signatureMat(a))}</p></div></div>`;
+}
+function pdfHeader(){return '<div class="pdf-header"><img alt="Polícia Militar, SEJUSP e Governo de Mato Grosso do Sul" src="data:image/png;base64,'+TPL['word/media/image1.png']+'"><div>5º Batalhão de Polícia Militar / Comando de Policiamento de Área - 6</div></div>'}
+function pdfFooter(n){return '<div class="pdf-footer">5º BATALHÃO DE POLÍCIA MILITAR/CPA-6/PMMS'+(n?' – '+n:'')+'</div>'}
+function layoutPdf(a){const root=$('reportBody');root.classList.remove('pdf-flow');root.replaceChildren();const source=document.createElement('div');source.innerHTML=report(a);const blocks=[];for(const item of Array.from(source.children)){if(item.classList.contains('report-final'))blocks.push(...Array.from(item.children));else blocks.push(item)}let page,content,count=0,oversize=false;
+function nextPage(){page=document.createElement('section');page.className='pdf-page';page.innerHTML=pdfHeader()+'<div class="pdf-content"></div>'+pdfFooter(++count);root.appendChild(page);content=page.querySelector('.pdf-content')}
+function fits(){return content.scrollHeight<=content.clientHeight+1}
+function moveBlock(node){content.appendChild(node);if(fits())return;if(content.children.length>1){node.remove();nextPage();content.appendChild(node)}if(!fits())oversize=true}
+function makeTable(src){const t=src.cloneNode(false);for(const x of Array.from(src.children))if(x.tagName!=='TBODY')t.appendChild(x.cloneNode(true));t.appendChild(document.createElement('tbody'));return t}
+function addTable(src){const rows=Array.from(src.tBodies[0].rows);let t=makeTable(src);content.appendChild(t);for(const row of rows){const r=row.cloneNode(true);t.tBodies[0].appendChild(r);if(fits())continue;r.remove();if(t.tBodies[0].rows.length===0){t.remove();if(content.children.length){nextPage()}}else nextPage();t=makeTable(src);content.appendChild(t);t.tBodies[0].appendChild(r);if(!fits())oversize=true}}
+nextPage();for(let i=0;i<blocks.length;i++){const node=blocks[i].cloneNode(true);if(node.tagName==='TABLE'){addTable(node);continue}if(node.tagName==='H3'&&i+1<blocks.length){const group=[node],following=blocks[i+1];let tableIndex=i+1;if(following.tagName==='P'&&following.classList.contains('report-note')&&blocks[i+2]?.tagName==='TABLE'){group.push(following.cloneNode(true));tableIndex=i+2}if(blocks[tableIndex]?.tagName==='TABLE'){const sample=makeTable(blocks[tableIndex]);const row=blocks[tableIndex].tBodies[0].rows[0];if(row)sample.tBodies[0].appendChild(row.cloneNode(true));const had=content.children.length;group.forEach(x=>content.appendChild(x));content.appendChild(sample);const ok=fits();sample.remove();if(!ok&&had){group.forEach(x=>x.remove());nextPage();group.forEach(x=>content.appendChild(x))}addTable(blocks[tableIndex]);i=tableIndex;continue}else{const had=content.children.length;content.appendChild(node);const sample=following.cloneNode(true);content.appendChild(sample);const ok=fits();sample.remove();if(!ok&&had){node.remove();nextPage();content.appendChild(node)}continue}}
+moveBlock(node)}
+if(oversize){root.classList.add('pdf-flow');root.innerHTML=pdfHeader()+'<div class="pdf-flow-body">'+report(a)+'</div>'+pdfFooter(null);$('printHelp').textContent='Um registro é muito extenso. A impressão utilizará o fluxo automático do navegador; confira as quebras de página e a numeração.'}else $('printHelp').textContent='Modelo A4 com cabeçalho e rodapé em todas as páginas. Se o navegador solicitar um nome para o PDF, use: '+fileName(a)+'.pdf'}
+function preview(a=s){if(a===s)captureDraft();activeReport=a;$('reportDialog').showModal();layoutPdf(a)}
+function printReport(){document.title=fileName(activeReport||s);window.print()}
+window.addEventListener('afterprint',()=>{document.title='SIGEP — 5º BPM | Parte Diária'});
+function exportWord(a=s){if(a===s)captureDraft();try{let blob=makeDoc(a),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=fileName(a)+'.docx';link.click();setTimeout(()=>URL.revokeObjectURL(url),10000)}catch(e){alert('Erro na exportação: '+e.message)}}loadLocal();render();

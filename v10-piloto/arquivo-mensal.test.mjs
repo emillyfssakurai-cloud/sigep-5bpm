@@ -152,6 +152,26 @@ function testarArquivoMensal(source){
     api.reconstruirRecentesSIGEP();
     assert(JSON.stringify(api.listarRecentes_())===JSON.stringify(before),'reconstrução divergente');
   });
+  run('Nome sem mês e recuperação da identidade arquivada',()=>{
+    const mes=api.pastaMes_(p[1],'2026-11',false);
+    const rows=JSON.parse(api.arquivo_(mes,'indice.json').getBlob().getDataAsString());
+    rows[0].resp='Nome desatualizado';rows[0].respMat='0000';
+    api.json_(mes,'indice.json',rows);
+    props.delete('SIGEP_INDICE_2_'+mes.getId());
+    api.json_(p[1],'recentes.json',{version:1,rows:[],months:[]});
+    api.limparCacheHistoricoSIGEP();
+    const result=api.buscarHistorico_('','joao',0);
+    assert(result.total===1&&result.rows[0].respMat===a.state.respMat,'identidade antiga na busca');
+    assert(api.buscarHistorico_('2026-11','',0).rows[0].resp===a.state.resp,'lista mensal incorreta');
+  });
+  run('Serviço sem data ou responsável permanece consultável',()=>{
+    const e=entry('2027-04-05',999);
+    Object.assign(e.state,{ini:'',fim:'',resp:'',respGrad:'',respMat:'',num:''});
+    const n=api.lerNuvem_();
+    api.encerrarNuvem_(snap(state('',0),[e]),n.revision,e.id,'Parte.docx','80,75,3,4,1');
+    assert(api.lerHistorico_('2027-04',e.id).state.ini==='','data fictícia');
+    assert(api.listarRecentes_().rows[0].id===e.id,'ausente dos recentes');
+  });
   return report;
 }
 
