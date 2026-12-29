@@ -342,7 +342,7 @@ function clienteNuvemSIGEP_() {
     if(pendingClose&&pendingClose.key!==key(x))return warn('Os dados do encerramento pendente foram alterados. O rascunho foi preservado. Confira o conflito antes de continuar.');
     if(quiet&&!pendingClose)return;
     const draftNotice=draftPending()?'Há cadastros de pessoas ou documentos ainda não registrados. Esses rascunhos não entrarão na Parte Diária. ':'';
-    if(!pendingClose&&!confirm(draftNotice+'Encerrar este serviço? A Parte Diária em Word ficará disponível na aba Histórico antes de liberar o próximo serviço.'))return;
+    if(!pendingClose&&!confirm(draftNotice+'Encerrar este serviço? A Parte Diária em Word e PDF ficará disponível na aba Histórico.'))return;
     if(!persist())return warn('Falha no armazenamento local. O formulário foi mantido.');
     closing=true;lock(true);status('Gerando Word e arquivando serviço no Drive…');
     try{
