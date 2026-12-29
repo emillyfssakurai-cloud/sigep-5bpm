@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker,{allowed,validBody} from './worker-cloudflare.mjs';
+const origin='https://sigep-5bpm.bpmcoxim.workers.dev';
+const env={SIGEP_ALLOWED_IPS:'192.0.2.1',ASSETS:{fetch:async()=>new Response('interface de teste')}};
+const req=(path,ip='192.0.2.1',opts={})=>new Request(origin+path,{...opts,headers:{'CF-Connecting-IP':ip,...opts.headers}});
+test('lista restrita e falha fechada',()=>{assert.equal(allowed('192.0.2.1',''),false);assert.equal(allowed('192.0.2.1','192.0.2.1, 192.0.2.2'),true);assert.equal(allowed('192.0.2.3',env.SIGEP_ALLOWED_IPS),false);});
+test('rota de interface protegida e parâmetros aceitos',async()=>{assert.equal((await worker.fetch(req('/','192.0.2.2'),env)).status,403);const r=await worker.fetch(req('/?utm_source=test'),env);assert.equal(await r.text(),'interface de teste');assert.equal(r.headers.get('Cache-Control'),'no-store');});
+test('API rejeita redes e origens indevidas antes de chamar o Drive',async()=>{const opts={method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:'{"method":"lerNuvem","args":[]}'};assert.equal((await worker.fetch(req('/api/sigep','192.0.2.2',opts),env)).status,403);assert.equal((await worker.fetch(req('/api/sigep','192.0.2.1',{...opts,headers:{...opts.headers,Origin:'https://example.test'}}),env)).status,403);assert.equal(validBody({method:'configurarSIGEP',args:[]}),false);});
+test('endereço de pré-visualização não autorizado',async()=>{assert.equal((await worker.fetch(new Request('https://preview.example.test/',{headers:{'CF-Connecting-IP':'192.0.2.1'}}),env)).status,403);});
