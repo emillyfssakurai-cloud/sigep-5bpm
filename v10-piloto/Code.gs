@@ -481,6 +481,7 @@ function doPost(e) {
       case 'listarLixeira': if(a.length!==1)throw new Error('Argumentos inválidos.');result=listarLixeira_(...a);break;
       case 'gerirHistorico': if(a.length!==8)throw new Error('Argumentos inválidos.');result=gerirHistorico_(...a);break;
       case 'lerHistorico': if(a.length!==2)throw new Error('Argumentos inválidos.');result=lerHistorico_(...a);break;
+      case 'catalogoHistorico': if(a.length!==1)throw Error('Argumentos inválidos.');result=catalogoHistorico_(...a);break;
       case 'listarPreCadastros': if(a.length!==1)throw Error('Argumentos inválidos.');result=listarPreCadastros_(...a);break;
       case 'buscarPreCadastro': if(a.length!==1)throw Error('Argumentos inválidos.');result=buscarPreCadastro_(...a);break;
       case 'salvarPreCadastro': if(a.length!==1)throw Error('Argumentos inválidos.');result=salvarPreCadastro_(...a);break;
@@ -906,5 +907,30 @@ function listarPreCadastros_(revision){
     const p=pastas_()[0],b=lerPreCadastros_(p);
     if(revision===b.revision)return {version:1,revision:b.revision,unchanged:true};
     return {version:1,revision:b.revision,rows:b.rows.map(preCadastroDemo_)};
+  });
+}
+
+// Índice leve para o cache local do histórico de demonstração.
+// O catálogo contém somente os resumos já consultáveis pela aba Histórico.
+function catalogoHistorico_(known){
+  verificarConta_(false);
+  if(typeof known!=='string'||known.length>220)throw Error('Identificador de catálogo inválido.');
+  return exclusivo_(()=>{
+    const p=pastas_();garantirMensal_(p,lerEstado_(p[0]));
+    const recent=lerRecentes_(p[1]),g=lerGestao_(p[1]);
+    const token=p[1].getId()+':'+(PropertiesService.getScriptProperties().getProperty(CACHE_HIST_GEN)||'0')+':'+g.revision;
+    if(known===token)return {version:1,token,unchanged:true};
+    const rows=[];
+    for(const month of recent.months){
+      const dir=pastaMes_(p[1],month,false);
+      if(dir)for(const row of linhasAtivas_(lerIndiceConsulta_(dir),g,month)){
+        rows.push({...row,archiveMonth:month,gestaoVersion:row.gestaoVersion||0});
+        if(rows.length>12000)throw Error('Catálogo grande demais para o cache local. A consulta por mês continua disponível no Drive.');
+      }
+    }
+    rows.sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))||b.id.localeCompare(a.id));
+    const data={version:1,token,months:recent.months,rows};
+    if(JSON.stringify(data).length>4000000)throw Error('Catálogo grande demais para o cache local. A consulta por mês continua disponível no Drive.');
+    return data;
   });
 }
