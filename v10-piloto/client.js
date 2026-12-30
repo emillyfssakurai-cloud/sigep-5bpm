@@ -225,16 +225,47 @@ function clienteNuvemSIGEP_() {
     setTimeout(()=>URL.revokeObjectURL(url),180000);
   }
   sigepBaixarCartilha13=async()=>{try{downloadPdf13(await rpc('cartilha13'));}catch(e){alert(e.message);}};
+  const ENTREGA_NOTICE=STORAGE_KEY+'-entrega-pendente-v13';
+  let entregaAtiva13=false;
+  function guardarEntrega13(month,id){
+    const notice={month,id};
+    put(ENTREGA_NOTICE,notice);
+    if(localStorage.getItem(ENTREGA_NOTICE)!==JSON.stringify(notice))throw Error('Não foi possível preservar a orientação de assinatura.');
+  }
+  function lerEntrega13(){
+    try{const x=get(ENTREGA_NOTICE);return x&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x.month)&&/^[a-zA-Z0-9-]{8,80}$/.test(x.id)?x:null;}catch(_){return null;}
+  }
+  function reconhecerEntrega13(month,id){
+    const x=lerEntrega13();if(x?.month===month&&x.id===id)localStorage.removeItem(ENTREGA_NOTICE);
+  }
+  function retomarEntrega13(){
+    const x=lerEntrega13();
+    if(x&&!entregaAtiva13&&!closing&&!exitSaving&&!pendingClose&&navigator.onLine&&ready&&!blocked)void entregaDialog13(x.month,x.id,true);
+  }
   async function entregaDialog13(month,id,auto=false){
+    if(entregaAtiva13)return;
+    entregaAtiva13=true;
     const dialog=document.createElement('dialog');dialog.style.cssText='width:min(92vw,680px);padding:24px;border:0;border-radius:12px;color:#17394d';
     const text=(tag,value)=>{const e=document.createElement(tag);e.textContent=value;return e};
     const heading=text('h2',auto?'Serviço encerrado com sucesso!':'Assinatura e encaminhamento da Parte Diária');heading.style.color='#19753b';
     const info=text('p',auto?'Serviço arquivado. Gerando PDF para download…':'Consulte a situação do PDF.');dialog.append(heading,info);
     const alertHead=text('h3','ATENÇÃO — PROVIDÊNCIAS OBRIGATÓRIAS');alertHead.style.color='#a52222';dialog.append(alertHead);
-    const ol=document.createElement('ol');for(const line of ['Localize e confira o PDF gerado.','Realize a assinatura digital pelo Gov.br.','Baixe o PDF assinado e confira a assinatura no VALIDAR.','Anexe o PDF assinado ao SIGEP.'])ol.append(text('li',line));dialog.append(ol);
+    const ol=document.createElement('ol');for(const line of ['Localize e confira a Parte Diária em PDF na pasta Downloads.','Realize a assinatura digital pelo Gov.br.','Baixe o PDF assinado e confira a assinatura no VALIDAR.','Anexe exclusivamente o PDF assinado ao SIGEP.','Confira o texto de encaminhamento à P3 e confirme o envio (simulação nesta versão).'])ol.append(text('li',line));dialog.append(ol);
     const caution=text('p','Não encaminhe a Parte Diária sem assinatura. Homologação: nenhum e-mail real será enviado.');caution.style.color='#a52222';dialog.append(caution);
     const btn=(label,fn)=>{const b=text('button',label);b.type='button';b.className='secondary';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){info.textContent=e.message;}finally{b.disabled=false;}};dialog.append(b);return b};
-    btn('Baixar / visualizar PDF',async()=>{downloadPdf13(await rpc('pdf13',month,id),true);info.textContent='PDF gerado e download solicitado. Confira a pasta Downloads.';});
+    let pdfUrl13=null;
+    const pdfPreview=text('a','Visualizar Parte Diária em PDF');pdfPreview.target='_blank';pdfPreview.rel='noopener noreferrer';pdfPreview.hidden=true;pdfPreview.style.cssText='display:block;margin:12px 0';dialog.append(pdfPreview);
+    const pdfSave=text('a','Baixar PDF novamente');pdfSave.hidden=true;pdfSave.style.cssText='display:block;margin:12px 0';dialog.append(pdfSave);
+    async function prepararPdf13(automatico){
+      const data=await rpc('pdf13',month,id);
+      if(!dialog.isConnected)return;
+      const next=URL.createObjectURL(blobPdf13(data));if(pdfUrl13)URL.revokeObjectURL(pdfUrl13);pdfUrl13=next;
+      pdfPreview.href=next;pdfPreview.hidden=false;pdfSave.href=next;pdfSave.download=data.nome;pdfSave.hidden=false;
+      retryPdf.hidden=true;
+      if(automatico){pdfSave.click();window.open(next,'_blank','noopener,noreferrer');}
+      info.textContent='PDF original e cópia de segurança confirmados no Drive. '+(automatico?'Download solicitado. ':'')+'Caso o navegador bloqueie a abertura, use os links acima.';
+    }
+    const retryPdf=btn('Tentar gerar PDF novamente',async()=>prepararPdf13(true));retryPdf.hidden=auto;
     const gov=text('a','Assinar no Gov.br');gov.href='https://assinador.iti.br/';gov.target='_blank';gov.rel='noopener noreferrer';gov.style.cssText='display:block;margin:12px 0';dialog.append(gov);
     const val=text('a','Validar assinatura eletrônica');val.href='https://validar.iti.gov.br/';val.target='_blank';val.rel='noopener noreferrer';val.style.cssText='display:block;margin:12px 0';dialog.append(val);
     const f=document.createElement('input');f.type='file';f.accept='.pdf,application/pdf';dialog.append(text('label','Anexar PDF assinado'),f);
@@ -243,10 +274,10 @@ function clienteNuvemSIGEP_() {
     btn('Baixar PDF assinado',async()=>downloadPdf13(await rpc('baixarAssinado13',month,id)));
     btn('Visualizar texto do e-mail',async()=>{const data=await rpc('envioStatus13',month,id);const body=text('pre','Para: '+data.destinatario+'\nAssunto: '+data.assunto+'\n\n'+data.corpo);body.style.cssText='white-space:pre-wrap;background:#edf3f7;padding:12px';dialog.querySelector('pre')?.remove();dialog.append(body);info.textContent='Situação: '+data.status;});
     btn('Simular envio à P3',async()=>{if(!confirm('Registrar uma simulação sem enviar e-mail real?'))return;const data=await rpc('simularEnvio13',month,id);info.textContent=data.mensagem;});
-    const done=btn('CIENTE',()=>dialog.close());done.style.cssText='display:block;margin-top:16px;background:#19753b;color:white';dialog.addEventListener('cancel',e=>e.preventDefault());dialog.addEventListener('close',()=>dialog.remove());
+    const done=btn('CIENTE',()=>{if(auto&&!pdfUrl13)throw Error('O PDF ainda não foi confirmado. Utilize a opção de tentar novamente.');reconhecerEntrega13(month,id);dialog.close();});done.style.cssText='display:block;margin-top:16px;background:#19753b;color:white';dialog.addEventListener('cancel',e=>e.preventDefault());dialog.addEventListener('close',()=>{if(pdfUrl13){const url=pdfUrl13;setTimeout(()=>URL.revokeObjectURL(url),180000);}entregaAtiva13=false;dialog.remove();});
     document.body.append(dialog);dialog.showModal();
-    if(auto){try{downloadPdf13(await rpc('pdf13',month,id),true);info.textContent='A Parte Diária em PDF foi gerada. O download foi solicitado conforme as configurações do navegador.';window.open(gov.href,'_blank','noopener,noreferrer');}catch(e){info.textContent='Serviço arquivado, mas PDF automático não confirmado: '+e.message+' Use o botão para tentar novamente ou consulte o PDF pelo histórico.';}}
-    else{try{const st=await rpc('envioStatus13',month,id);info.textContent='Situação: '+st.status;}catch(e){info.textContent=e.message;}}
+    if(auto){try{await prepararPdf13(true);if(dialog.isConnected)window.open(gov.href,'_blank','noopener,noreferrer');}catch(e){retryPdf.hidden=false;info.textContent='Serviço arquivado, mas PDF automático não confirmado: '+e.message+' Use a opção de tentar novamente.';}}
+    else{try{const st=await rpc('envioStatus13',month,id);await prepararPdf13(false);info.textContent='PDF original disponível. Situação: '+st.status;}catch(e){retryPdf.hidden=false;info.textContent=e.message;}}
   }
 
   async function preencherNumero13(){
@@ -572,6 +603,7 @@ function clienteNuvemSIGEP_() {
       }
       if(pendingClose&&archived&&remote.snapshot){
         if(pendingClose.key!==key(local)||!sigepEqual_(archived.state,local.state))return blockRemote(remote,'Encerramento localizado, mas os dados locais divergem.');
+        guardarEntrega13((archived.state.ini||archived.closedAt).slice(0,7),archived.id);
         apply(remote.snapshot);mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;rememberSync(null);
       }else if(remote.snapshot){
         const rr=sigepNormalize_(remote.snapshot);
@@ -647,6 +679,7 @@ function clienteNuvemSIGEP_() {
   async function closeCloud(automatic=false){
     const quiet=automatic===true;
     const warn=message=>{if(quiet)status(message,'err');else alert(message);};
+    if(!pendingClose&&lerEntrega13()){retomarEntrega13();return warn('Conclua a ciência da Parte Diária anterior antes de encerrar outro serviço.');}
     if(busy||closing||keyBusy)return warn('Aguarde a operação de salvamento atual terminar.');
     if(keyQueue().length&&!await keyFlush(true))return warn('Confirme as operações de chaves antes de encerrar: '+keyError);
     if(!ready||blocked||conflict)return warn('A nuvem precisa estar conectada antes de encerrar. Os dados foram mantidos.');
@@ -666,9 +699,9 @@ function clienteNuvemSIGEP_() {
     if(pendingClose&&pendingClose.key!==key(x))return warn('Os dados do encerramento pendente foram alterados. O rascunho foi preservado. Confira o conflito antes de continuar.');
     if(quiet&&!pendingClose)return;
     const draftNotice=draftPending()?'Há cadastros de pessoas ou documentos ainda não registrados. Esses rascunhos não entrarão na Parte Diária. ':'';
-    if(!pendingClose&&!confirm(draftNotice+'Encerrar este serviço? A Parte Diária em Word e PDF ficará disponível na aba Histórico.'))return;
+    if(!pendingClose&&!confirm(draftNotice+'Encerrar este serviço? A Parte Diária será arquivada e o PDF será gerado automaticamente.'))return;
     if(!persist())return warn('Falha no armazenamento local. O formulário foi mantido.');
-    closing=true;lock(true);status('Gerando Word e arquivando serviço no Drive…');
+    closing=true;lock(true);status('Arquivando serviço no Drive para gerar o PDF…');
     try{
       if(!pendingClose){pendingClose={id:crypto.randomUUID(),closedAt:new Date().toISOString(),key:key(x),revision:rev,month:(x.state.ini||new Date().toISOString()).slice(0,7)};put(PENDING,pendingClose);}
       const entry={id:pendingClose.id,closedAt:pendingClose.closedAt,state:copy(x.state)};
@@ -679,12 +712,12 @@ function clienteNuvemSIGEP_() {
       const arquivado=await rpc('lerHistorico',(entry.state.ini||entry.closedAt).slice(0,7),entry.id);
       if(!remote.snapshot||!arquivado||JSON.stringify(arquivado.state)!==JSON.stringify(entry.state))throw Error('O encerramento ainda não foi confirmado.');
       histInvalidate();void histSaveDoc({id:entry.id,archiveMonth:(entry.state.ini||entry.closedAt).slice(0,7),gestaoVersion:0},arquivado).catch(()=>{});void refreshHistCatalog(true);
+      guardarEntrega13((entry.state.ini||entry.closedAt).slice(0,7),entry.id);
       apply(remote.snapshot,'Histórico');mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;
       try{await preencherNumero13();}catch(e){status('Próximo número ainda não confirmado: '+e.message,'err');}
-      status('Serviço encerrado. Histórico e Word confirmados no Drive do BPM.','ok');$('feedback').textContent='Serviço arquivado. Formulário disponível para o próximo turno.';
-      if(!quiet)void entregaDialog13((entry.state.ini||entry.closedAt).slice(0,7),entry.id,true);
+      status('Serviço encerrado e arquivado no Drive do BPM.','ok');$('feedback').textContent='Serviço arquivado. Gerando a Parte Diária em PDF.';
     }catch(e){if(String(e.message).includes('CHAVES_ATUALIZADAS13')){localStorage.removeItem(PENDING);pendingClose=null;status('Chaves atualizadas por outra sessão. Refaça a conferência no Checkout.','err');if(!quiet)alert('Chaves atualizadas por outra sessão. Refaça a conferência no Checkout.');return;}ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
-    finally{closing=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}}
+    finally{closing=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}else retomarEntrega13();}
   }
 
 
@@ -1387,7 +1420,7 @@ function clienteNuvemSIGEP_() {
     if(blocked||closing||busy||conflict)return;
     if(!ready)await boot();
     if(!ready||blocked||closing||busy||conflict)return;
-    if(pendingClose)await closeCloud(true);else await sync();
+    if(pendingClose)await closeCloud(true);else{retomarEntrega13();await sync();}
   }
   // A consulta do catálogo é independente do salvamento do turno (10 min).
   function preRefreshVisible(){
