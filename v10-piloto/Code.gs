@@ -1544,7 +1544,7 @@ function envioResumo13_(a){
  const turno=String(s.turno)==='24'?'24 horas':['1','2'].includes(String(s.turno))?String(s.turno)+'º turno':'Turno não informado';
  const assunto='SIGEP – Encaminhamento da Parte Diária nº '+num+' – '+s.ini+' – '+turno;
  const corpo=[
- 'Chefe da P3,','','Encaminho, para conhecimento e providências pertinentes, a Parte Diária do serviço de Permanência do 5º Batalhão de Polícia Militar, para assinatura conferida e encaminhamento conforme o procedimento do SIGEP.','','IDENTIFICAÇÃO DO SERVIÇO',
+ 'Chefe da P3,','','Encaminho, para conhecimento e providências pertinentes, a Parte Diária do serviço de Permanência do 5º Batalhão de Polícia Militar, devidamente assinada, conforme o procedimento do SIGEP.','','IDENTIFICAÇÃO DO SERVIÇO',
  'Parte Diária nº: '+num,'Período: '+s.ini+' '+s.hi+' a '+s.fim+' '+s.hf,'Turno: '+turno,'Permanência responsável: '+id,
  '','ROTINA DO SERVIÇO','Atividades cumpridas: '+rot.filter(x=>x.status==='C').length+' de '+rot.length,
  ...rot.map((r,i)=>(i+1)+'. '+(atividades[i]||'Atividade')+' — '+(labels[r.status]||limpa(r.status))+(r.obs?.trim()?' | '+r.obs.trim():'')+(r.status==='P'&&r.repasse?.rotina?' | Providência: '+r.repasse.rotina:'')),
