@@ -417,6 +417,8 @@ function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64) {
     }
     validarRevisao_(atual,revisaoEsperada);
     conferirNumero13_(p,entry);
+    const chaves=chaves13Ler_(p[0]),idAtual=sigepEpoch_(atual.snapshot||{serviceId:'primeiro'});
+    if(entry.state.chavesRevision!==chaves.revision||entry.state.chavesConferencia?.revision!==chaves.revision||!sigepEqual_(entry.state.chavesResumo,chaves13Resumo_(chaves,idAtual)))throw Error('CHAVES_ATUALIZADAS13: refaça a conferência das chaves antes de encerrar.');
     if(atual.snapshot?.serviceId&&snapshot.serviceId!==entry.id)throw Error('Atualize a interface antes de encerrar este turno.');
     const ano = pasta_(p[2],data.slice(0,4));
     const mes = pasta_(ano,data.slice(5,7));
