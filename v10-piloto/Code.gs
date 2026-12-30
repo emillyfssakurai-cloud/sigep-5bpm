@@ -1155,6 +1155,8 @@ function chaves13Manifesto_(p){
  const keys=new Set();
  for(const b of m.blocos){
   if(!['protocolos','auditoria'].includes(b.tipo)||!/^\d{4}-(0[1-9]|1[0-2])$/.test(b.mes)||!Array.isArray(b.files)||b.files.some(n=>!/^r\d+-[a-zA-Z0-9-]+-\d+\.json$/.test(n)))throw Error('Blocos de chaves inválidos.');
+  if(new Set(b.files).size!==b.files.length||!b.files.length)throw Error('Arquivos de bloco inválidos.');
+  if(b.integridade!==undefined&&(!Array.isArray(b.integridade)||b.integridade.length!==b.files.length||b.integridade.some(x=>!Number.isSafeInteger(x?.quantidade)||x.quantidade<1||typeof x.sha256!=='string'||!x.sha256)))throw Error('Integridade do bloco inválida.');
   const k=b.tipo+':'+b.mes;if(keys.has(k))throw Error('Blocos duplicados.');keys.add(k);
  }
  return m;
@@ -1195,18 +1197,22 @@ function chaves13GravarSegmentado_(p,b,serviceId,anterior=null,afetados=null){
  const groups=chaves13Grupos_(b),blocos=[],geracao=Utilities.getUuid();
  const antigos=new Map((anterior?.blocos||[]).map(x=>[x.tipo+':'+x.mes,x]));
  for(const [k,g] of groups){
-  if(afetados&&!afetados.has(k)&&antigos.has(k)){blocos.push(antigos.get(k));continue;}
-  const dir=chaves13PastaBloco_(p,g.tipo,g.mes,true),files=[];
+  if(afetados&&!afetados.has(k)&&antigos.get(k)?.integridade){blocos.push(antigos.get(k));continue;}
+  const dir=chaves13PastaBloco_(p,g.tipo,g.mes,true),files=[],integridade=[];
   chaves13Partir_(g.rows).forEach((rows,i)=>{
    const nome='r'+b.revision+'-'+geracao+'-'+i+'.json';
-   json_(dir,nome,rows);files.push(nome);
+   const sha256=sigepDigest_(rows);
+   json_(dir,nome,rows);
+   const saved=arquivo_(dir,nome);
+   if(!saved||sigepDigest_(JSON.parse(saved.getBlob().getDataAsString('UTF-8')))!==sha256)throw Error('Gravação do bloco não confirmada.');
+   files.push(nome);integridade.push({quantidade:rows.length,sha256});
   });
-  blocos.push({tipo:g.tipo,mes:g.mes,files});
+  blocos.push({tipo:g.tipo,mes:g.mes,files,integridade});
  }
  const painel=chaves13Painel_(b,serviceId);
  // Evitar repetir o cadastro no manifesto; o painel o recupera em tempo de leitura.
  delete painel.viaturas;
- const m={version:2,revision:b.revision,viaturas:b.viaturas,blocos,painel};
+ const m={version:2,revision:b.revision,viaturas:b.viaturas,blocos,painel,totais:{protocolos:b.protocolos.length,auditoria:b.auditoria.length}};
  // Somente esta última gravação torna os blocos novos visíveis.
  json_(p,CHAVES13_MANIFESTO,m);return m;
 }
@@ -1217,16 +1223,18 @@ function chaves13Ler_(p){
  for(const g of m.blocos){
   const dir=chaves13PastaBloco_(p,g.tipo,g.mes,false);
   if(!dir)throw Error('Pasta de chaves ausente. Preserve o manifesto.');
-  for(const nome of g.files){
+  for(const [i,nome] of g.files.entries()){
    const f=arquivo_(dir,nome);if(!f)throw Error('Bloco de chaves ausente. Preserve o manifesto.');
    const rows=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
    if(!Array.isArray(rows)||rows.some(x=>!Number.isSafeInteger(x?.pos)||x.pos<0||!x.row))throw Error('Bloco de chaves inválido.');
+   const esperado=g.integridade?.[i];
+   if(esperado&&(rows.length!==esperado.quantidade||sigepDigest_(rows)!==esperado.sha256))throw Error('Bloco de chaves alterado ou incompleto. Preserve os arquivos.');
    b[g.tipo].push(...rows);
   }
  }
  for(const tipo of ['protocolos','auditoria']){
   b[tipo].sort((a,z)=>a.pos-z.pos);
-  if(b[tipo].some((x,i)=>x.pos!==i))throw Error('Sequência de chaves incompleta.');
+  if(b[tipo].some((x,i)=>x.pos!==i)||(m.totais!==undefined&&m.totais[tipo]!==b[tipo].length))throw Error('Sequência de chaves incompleta.');
   b[tipo]=b[tipo].map(x=>x.row);
  }
  return chaves13Validar_(b);
@@ -1268,8 +1276,10 @@ function chaves13BackupDiarioPresente_(backup,nome,revision){
  try{
   const f=arquivo_(backup,nome);if(!f)return false;
   const ref=JSON.parse(f.getBlob().getDataAsString('UTF-8')).chaves;
-  const dir=chaves13BackupDiarioPasta_(backup,nome,false),m=dir&&chaves13Manifesto_(dir);
-  return Boolean(ref?.formato==='segmentado'&&ref.pasta===chaves13BackupDiarioNome_(nome)&&ref.revision===revision&&m?.revision===revision);
+  if(ref?.revision!==revision)return false;
+  // Confirmar os blocos e as contagens, não apenas a existência do manifesto.
+  const b=chaves13BackupDiarioLer_(backup,nome,ref);
+  return b.revision===revision;
  }catch(_){return false;}
 }
 function chaves13BackupDiarioGravar_(backup,nome,b,serviceId){
@@ -1292,7 +1302,9 @@ function conferirBackupChavesSIGEP13(nome){
   const ref=JSON.parse(f.getBlob().getDataAsString('UTF-8')).chaves;
   if(!ref)throw Error('Este backup não contém controle de chaves.');
   const b=ref.formato==='segmentado'?chaves13BackupDiarioLer_(backup,nome,ref):chaves13Validar_(ref);
-  const resultado={nome,revision:b.revision,viaturas:b.viaturas.length,movimentacoes:b.protocolos.length,retiradas:b.protocolos.filter(p=>!p.devolucao).length,auditoria:b.auditoria.length,conferido:true};
+  const dir=ref.formato==='segmentado'?chaves13BackupDiarioPasta_(backup,nome,false):null;
+  const manifesto=dir?chaves13Manifesto_(dir):null;
+  const resultado={nome,revision:b.revision,viaturas:b.viaturas.length,movimentacoes:b.protocolos.length,retiradas:b.protocolos.filter(p=>!p.devolucao).length,auditoria:b.auditoria.length,conferido:true,integridadePorBloco:Boolean(manifesto?.totais&&manifesto.blocos.every(g=>g.integridade))};
   console.log(JSON.stringify(resultado));return resultado;
  });
 }
