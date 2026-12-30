@@ -1066,22 +1066,80 @@ function chaves13Aplicar_(b,op,ctx){
  chaves13Validar_(b);return {changed:true,result};
 }
 function chaves13Resumo_(b,serviceId){
- return {retiradas:b.protocolos.filter(p=>p.retirada.serviceId===serviceId),devolucoes:b.protocolos.filter(p=>p.devolucao?.serviceId===serviceId),pendentes:b.protocolos.filter(p=>!p.devolucao),disponiveis:b.viaturas.filter(v=>v.ativo&&v.condicao==='Disponível'&&!b.protocolos.some(p=>p.viaturaId===v.id&&!p.devolucao)).length,alteracoes:b.viaturas.filter(v=>v.ativo&&v.condicao!=='Disponível'&&!b.protocolos.some(p=>p.viaturaId===v.id&&!p.devolucao)).map(v=>({prefixo:v.prefixo,placa:v.placa,condicao:v.condicao,obs:v.conferenciaObs||''}))};
+ const pendentes=b.protocolos.filter(p=>!p.devolucao),ids=new Set(pendentes.map(p=>p.viaturaId));
+ return {retiradas:b.protocolos.filter(p=>p.retirada.serviceId===serviceId),devolucoes:b.protocolos.filter(p=>p.devolucao?.serviceId===serviceId),pendentes,disponiveis:b.viaturas.filter(v=>v.ativo&&v.condicao==='Disponível'&&!ids.has(v.id)).length,alteracoes:b.viaturas.filter(v=>v.ativo&&v.condicao!=='Disponível'&&!ids.has(v.id)).map(v=>({prefixo:v.prefixo,placa:v.placa,condicao:v.condicao,obs:v.conferenciaObs||''}))};
 }
 function chaves13Ler_(p){
  const f=arquivo_(p,'chaves-v13.json');return f?chaves13Validar_(JSON.parse(f.getBlob().getDataAsString('UTF-8'))):chaves13Vazio_();
 }
-function chaves13Movimentos_(b){
- const rows=[];
- for(const p of b.protocolos){
-  const m=p.retirada.militar;
-  rows.push({id:p.id+':r',tipo:'Retirada',em:p.retirada.em,veiculo:p.veiculo,militar:m,retiradaEm:p.retirada.em});
-  if(p.devolucao)rows.push({id:p.id+':d',tipo:'Devolução',em:p.devolucao.em,veiculo:p.veiculo,militar:m,retiradaEm:p.retirada.em});
+function chaves13Ordem_(a,b){return String(b.em).localeCompare(String(a.em))||b.id.localeCompare(a.id);}
+function chaves13Linhas_(p){
+ const m=p.retirada.militar,rows=[{id:p.id+':r',tipo:'Retirada',em:p.retirada.em,veiculo:p.veiculo,militar:m,retiradaEm:p.retirada.em}];
+ if(p.devolucao)rows.push({id:p.id+':d',tipo:'Devolução',em:p.devolucao.em,veiculo:p.veiculo,militar:m,retiradaEm:p.retirada.em});
+ return rows;
+}
+function chaves13Movimentos_(b){return b.protocolos.flatMap(chaves13Linhas_).sort(chaves13Ordem_);}
+function chaves13Mes_(em){return Utilities.formatDate(new Date(em),'America/Campo_Grande','yyyy-MM');}
+// Índice derivado mensal; a fonte oficial continua sendo chaves-v13.json.
+// Invalida antes de gravar a fonte e publica somente após concluir o índice.
+function chaves13IndiceKey_(p){return 'SIGEP_CHAVES_INDICE_V1_'+p.getId();}
+function chaves13IndiceMeta_(p){
+ const raw=PropertiesService.getScriptProperties().getProperty(chaves13IndiceKey_(p));
+ if(!raw)return null;
+ const m=JSON.parse(raw);
+ if(m.version!==1||!Number.isSafeInteger(m.revision)||m.revision<0||!Array.isArray(m.meses)||m.meses.some(x=>!/^\d{4}-(0[1-9]|1[0-2])$/.test(x))||new Set(m.meses).size!==m.meses.length)throw Error('Índice de chaves inválido.');
+ return m;
+}
+function chaves13IndicePasta_(p){return pasta_(p,'Índice mensal de chaves v13');}
+function chaves13IndiceLerMes_(p,mes){
+ mesValido_(mes);
+ const f=arquivo_(p,mes+'.json');
+ if(!f)throw Error('Mês do índice de chaves ausente.');
+ const rows=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+ if(!Array.isArray(rows)||rows.some(x=>!x?.id||!x.em||!x.veiculo||!x.militar))throw Error('Mês do índice de chaves inválido.');
+ return rows;
+}
+function chaves13IndicePublicar_(p,b,meses){
+ const m={version:1,revision:b.revision,meses:[...new Set(meses)].sort().reverse()};
+ PropertiesService.getScriptProperties().setProperty(chaves13IndiceKey_(p),JSON.stringify(m));
+ return m;
+}
+function chaves13IndiceReconstruir_(p,b){
+ PropertiesService.getScriptProperties().deleteProperty(chaves13IndiceKey_(p));
+ const dir=chaves13IndicePasta_(p),groups=new Map();
+ for(const row of chaves13Movimentos_(b)){
+  const mes=chaves13Mes_(row.em);
+  if(!groups.has(mes))groups.set(mes,[]);
+  groups.get(mes).push(row);
  }
- return rows.sort((a,b)=>String(b.em).localeCompare(String(a.em))||b.id.localeCompare(a.id));
+ for(const [mes,rows] of groups)json_(dir,mes+'.json',rows);
+ return chaves13IndicePublicar_(p,b,[...groups.keys()]);
+}
+function chaves13IndiceAtualizar_(p,b,meta,op,result){
+ if(!meta||meta.revision!==b.revision-1)return chaves13IndiceReconstruir_(p,b);
+ const meses=meta.meses.slice();
+ if(['retirar','devolver'].includes(op.tipo)){
+  const reg=b.protocolos.find(x=>x.id===result.id);
+  if(!reg)throw Error('Movimentação ausente no índice.');
+  const row=chaves13Linhas_(reg).find(x=>x.tipo===(op.tipo==='retirar'?'Retirada':'Devolução'));
+  if(!row)throw Error('Movimentação ausente no índice.');
+  const mes=chaves13Mes_(row.em),dir=chaves13IndicePasta_(p);
+  const rows=meses.includes(mes)?chaves13IndiceLerMes_(dir,mes):[];
+  json_(dir,mes+'.json',[...rows.filter(x=>x.id!==row.id),row].sort(chaves13Ordem_));
+  meses.push(mes);
+ }
+ return chaves13IndicePublicar_(p,b,meses);
+}
+function* chaves13IndiceLinhas_(p,meta,ano='',mes=''){
+ if(!meta.meses.length)return;
+ const dir=chaves13IndicePasta_(p);
+ for(const m of meta.meses){
+  if(ano&&m.slice(0,4)!==ano||mes&&m.slice(5,7)!==mes)continue;
+  yield* chaves13IndiceLerMes_(dir,m);
+ }
 }
 function chaves13BuscaNorm_(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();}
-function chaves13Pagina_(b,f){
+function chaves13Pagina_(b,f,lerLinhas=null){
  if(!f||typeof f!=='object'||Array.isArray(f))throw Error('Filtro inválido.');
  const q=chaves13BuscaNorm_(chaves13Texto_(f.q,120)),ano=chaves13Texto_(f.ano,4),mes=chaves13Texto_(f.mes,2),tipo=chaves13Texto_(f.tipo,10);
  if(ano&&!/^\d{4}$/.test(ano)||mes&&!/^(0[1-9]|1[0-2])$/.test(mes)||tipo&&!['Retirada','Devolução'].includes(tipo))throw Error('Filtro inválido.');
@@ -1090,9 +1148,9 @@ function chaves13Pagina_(b,f){
  if(cursor&&cursor.revision!==b.revision)return {revision:b.revision,rows:[],next:null,changed:true};
  const offset=cursor?.offset||0,rows=[],tokens=q.split(/\s+/).filter(Boolean);
  let count=0;
- for(const m of chaves13Movimentos_(b)){
+ for(const m of lerLinhas?lerLinhas(ano,mes):chaves13Movimentos_(b)){
   if(tipo&&m.tipo!==tipo)continue;
-  if(ano||mes){const d=Utilities.formatDate(new Date(m.em),'America/Campo_Grande','yyyy-MM');if(ano&&d.slice(0,4)!==ano||mes&&d.slice(5,7)!==mes)continue;}
+  if(!lerLinhas&&(ano||mes)){const d=chaves13Mes_(m.em);if(ano&&d.slice(0,4)!==ano||mes&&d.slice(5,7)!==mes)continue;}
   const hay=chaves13BuscaNorm_([m.veiculo.prefixo,m.veiculo.placa,m.veiculo.modelo,m.veiculo.secao,m.veiculo.unidade,m.militar?.nome,m.militar?.matricula,m.militar?.graduacao].join(' '));
   if(!tokens.every(t=>hay.includes(t)))continue;
   if(count++<offset)continue;
@@ -1103,12 +1161,28 @@ function chaves13Pagina_(b,f){
 }
 function chaves13Historico_(f){
  verificarConta_(false);
- return exclusivo_(()=>{const p=pastas_(),b=chaves13Ler_(p[0]);return chaves13Pagina_(b,f);});
+ return exclusivo_(()=>{
+  const p=pastas_()[0];let meta;
+  try{
+   meta=chaves13IndiceMeta_(p);
+   if(!meta)meta=chaves13IndiceReconstruir_(p,chaves13Ler_(p));
+   return chaves13Pagina_(meta,f,(ano,mes)=>chaves13IndiceLinhas_(p,meta,ano,mes));
+  }catch(e){
+   // A fonte oficial é usada se houver falha de índice.
+   return chaves13Pagina_(chaves13Ler_(p),f);
+  }
+ });
 }
 function chaves13Consultar_(){
  verificarConta_(false);
  return exclusivo_(()=>{const p=pastas_(),b=chaves13Ler_(p[0]),a=lerEstado_(p[0]),id=a.snapshot?sigepEpoch_(a.snapshot):'primeiro';
- return {revision:b.revision,viaturas:b.viaturas,protocolos:b.protocolos.slice(-20),movimentos:chaves13Movimentos_(b).slice(0,20),abertos:b.protocolos.filter(p=>!p.devolucao),resumo:chaves13Resumo_(b,id),serviceId:id};});
+ let movimentos=[];
+ try{
+  const meta=chaves13IndiceMeta_(p[0]);
+  if(!meta||meta.revision!==b.revision)throw Error('Índice ainda não confirmado.');
+  for(const row of chaves13IndiceLinhas_(p[0],meta)){movimentos.push(row);if(movimentos.length===20)break;}
+ }catch(_){movimentos=chaves13Movimentos_(b).slice(0,20);}
+ return {revision:b.revision,viaturas:b.viaturas,protocolos:b.protocolos.slice(-20),movimentos,abertos:b.protocolos.filter(p=>!p.devolucao),resumo:chaves13Resumo_(b,id),serviceId:id};});
 }
 function chaves13Operar_(op){
  verificarConta_(false);
@@ -1117,7 +1191,12 @@ function chaves13Operar_(op){
   if(!a.snapshot||sigepEpoch_(a.snapshot)!==op?.serviceId)throw Error('Serviço não confirmado ou turno alterado. Sincronize o serviço.');
   const s=a.snapshot.state,actor=chaves13Militar_({nome:s.resp,matricula:s.respMat,graduacao:s.respGrad}),now=new Date();
   const r=chaves13Aplicar_(b,op,{actor,serviceId:op.serviceId,now:now.toISOString(),year:Utilities.formatDate(now,'America/Campo_Grande','yyyy')});
-  if(r.changed)json_(p[0],'chaves-v13.json',b);
+  if(r.changed){
+   let meta=null;try{meta=chaves13IndiceMeta_(p[0]);}catch(_){}
+   PropertiesService.getScriptProperties().deleteProperty(chaves13IndiceKey_(p[0]));
+   json_(p[0],'chaves-v13.json',b);
+   try{chaves13IndiceAtualizar_(p[0],b,meta,op,r.result);}catch(e){console.log('Índice de chaves será reconstruído: '+e.message);}
+  }
   return {...r.result,saved:true,revision:b.revision};
  });
 }
