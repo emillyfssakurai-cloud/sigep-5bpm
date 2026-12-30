@@ -91,7 +91,7 @@ function shiftFields(){
     +'<div class="field"><label for="f-turno">Turno de serviço</label><select id="f-turno" onchange="set(\'turno\',this.value)">'+options.map(([id,label])=>'<option value="'+id+'"'+(id===s.turno?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></div>'
     +field('Hora inicial','hi','time')+field('Data final','fim','date')+field('Hora final','hf','time');
 }
-function set(k,v){s[k]=v;save()}function sr(i,k,v){s.rot[i][k]=v;save()}function sp(i,k,v){captureDraft();s.people[i][k]=v;save();render()}function sd(i,k,v){s.docs[i][k]=v;save();refreshDocStats()}function go(t){if(tab==='Pessoas'&&t!=='Pessoas')salvarPreCadastroDoFormulario();captureDraft();if(auto)persist();tab=t;render();window.scrollTo(0,0)}const nav=['Início','Serviço','Rotina','Pessoas','Documentos','Alterações','Conferência','Finalizar','Histórico'];function field(label,k,type='text',full=false){return `<div class="field ${full?'wide':''}"><label for="f-${k}">${label}</label>${type==='textarea'?`<textarea id="f-${k}" oninput="set('${k}',this.value)">${esc(s[k])}</textarea>`:`<input autocomplete="off" id="f-${k}" type="${type}" value="${esc(s[k])}" oninput="set('${k}',this.value)">`}</div>`}function entry(label,id,type='text',val=''){return `<div class="field"><label for="${id}">${label}</label><input autocomplete="off" id="${id}" type="${type}" value="${esc(val)}"></div>`}function select(label,id,options){return `<div class="field"><label for="${id}">${label}</label><select id="${id}">${options.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select></div>`}const rankChoices=['Subten PM','1º Sgt PM','2º Sgt PM','3º Sgt PM','Cb PM','Sd PM','Al Sd PM','Al Cb PM','Al Sgt PM'];
+function set(k,v){s[k]=v;save()}function sr(i,k,v){s.rot[i][k]=v;save()}function sp(i,k,v){captureDraft();s.people[i][k]=v;save();render()}function sd(i,k,v){s.docs[i][k]=v;save();refreshDocStats()}function go(t){if(t!==tab)milRememberVisible();if(tab==='Pessoas'&&t!=='Pessoas')salvarPreCadastroDoFormulario();captureDraft();if(auto)persist();tab=t;render();window.scrollTo(0,0)}const nav=['Início','Serviço','Rotina','Pessoas','Documentos','Alterações','Conferência','Finalizar','Histórico'];function field(label,k,type='text',full=false){return `<div class="field ${full?'wide':''}"><label for="f-${k}">${label}</label>${type==='textarea'?`<textarea id="f-${k}" oninput="set('${k}',this.value)">${esc(s[k])}</textarea>`:`<input autocomplete="off" id="f-${k}" type="${type}" value="${esc(s[k])}" oninput="set('${k}',this.value)">`}</div>`}function entry(label,id,type='text',val=''){return `<div class="field"><label for="${id}">${label}</label><input autocomplete="off" id="${id}" type="${type}" value="${esc(val)}"></div>`}function select(label,id,options){return `<div class="field"><label for="${id}">${label}</label><select id="${id}">${options.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select></div>`}const rankChoices=['Subten PM','1º Sgt PM','2º Sgt PM','3º Sgt PM','Cb PM','Sd PM','Al Sd PM','Al Cb PM','Al Sgt PM'];
 const visitorRankChoices=['Cel PM','Ten Cel PM','Maj PM','Cap PM','1º Ten PM','2º Ten PM','Asp Of PM','Al Of PM',...rankChoices];
 function rankOptions(current='',militaryVisitor=false){const v=String(current??'').trim(),ranks=militaryVisitor?visitorRankChoices:rankChoices;const choices=[['',militaryVisitor?'Selecione o posto / graduação':'Selecione a graduação'],...ranks.map(r=>[r,r])];if(v&&!ranks.includes(v))choices.push([v,v+' (registro anterior)']);return choices}
 function rankField(label,k){const current=String(s[k]??'').trim();return `<div class="field"><label for="f-${k}">${esc(label)}</label><select id="f-${k}" onchange="set('${k}',this.value)">${rankOptions(current).map(([v,l])=>`<option value="${esc(v)}" ${v===current?'selected':''}>${esc(l)}</option>`).join('')}</select></div>`}
@@ -124,6 +124,116 @@ function finalizarIdentificacaoPreCadastro(event){
   }
   salvarPreCadastroDoFormulario();
 }
+
+// Autocompletar exclusivo da identificação dos militares do serviço.
+// Este cache não integra o snapshot, o catálogo de pessoas ou qualquer RPC.
+const MIL_LOCAL_PREFIX=STORAGE_KEY+'-militar-local-v1-';
+const MIL_ROLES=['resp','anterior','prox'];
+let militarAtivo='';
+function milNorm(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim().replace(/\s+/g,' ');}
+function milGroup(k){return String(k||'').replace(/(?:Mat|Grad)$/,'');}
+function milItem(p){
+  const nome=String(p?.nome||'').trim().replace(/\s+/g,' '),mat=String(p?.mat||'').trim(),grad=String(p?.grad||'').trim();
+  // Ambiente de demonstração: não criar um cadastro de identidades reais.
+  if(!/^(TESTE|EXEMPLO)\s+[\p{L}0-9 -]{1,80}$/iu.test(nome)||!(/^(TESTE|EXEMPLO)-[A-Z0-9-]{1,32}$/i.test(mat)||/^\d{3,18}$/.test(mat)))return null;
+  if(grad&&!rankChoices.includes(grad))return null;
+  return {nome,mat,grad};
+}
+function milCacheKey(mat){return MIL_LOCAL_PREFIX+encodeURIComponent(milNorm(mat));}
+function milLocalRows(){
+  const rows=[];
+  try{
+    for(let i=0;i<localStorage.length;i++){
+      const k=localStorage.key(i);if(!k?.startsWith(MIL_LOCAL_PREFIX))continue;
+      let p;try{p=milItem(JSON.parse(localStorage.getItem(k)||'null'))}catch(_){}
+      if(p&&k===milCacheKey(p.mat))rows.push(p);
+    }
+  }catch(_){}
+  return rows;
+}
+function milLocalSearch(q){
+  q=milNorm(q);if(q.length<3)return [];
+  const score=p=>[milNorm(p.nome),milNorm(p.mat)].includes(q)?0:[milNorm(p.nome),milNorm(p.mat)].some(v=>v.startsWith(q))?1:2;
+  return milLocalRows().filter(p=>milNorm(p.nome).includes(q)||milNorm(p.mat).includes(q))
+    .sort((a,b)=>score(a)-score(b)||a.nome.localeCompare(b.nome,'pt-BR')).slice(0,8);
+}
+function milLocalRemember(p){
+  const item=milItem(p);if(!item)return false;
+  try{
+    const key=milCacheKey(item.mat),raw=localStorage.getItem(key),old=raw?milItem(JSON.parse(raw)):null;
+    if(old&&milNorm(old.nome)!==milNorm(item.nome))return false;
+    if(!raw&&milLocalRows().length>=1000)return false;
+    const next=JSON.stringify({...item,grad:item.grad||old?.grad||''});
+    if(raw!==next)localStorage.setItem(key,next);
+    return true;
+  }catch(_){return false;}
+}
+function milCampo(label,k){
+  const id='f-'+k;
+  return '<div class="field" style="position:relative" onfocusout="milSair(event,\''+k+'\')"><label for="'+id+'">'+esc(label)+'</label><input id="'+id+'" autocomplete="off" type="text" value="'+esc(s[k])+'" aria-controls="milSug-'+k+'" aria-expanded="false" onfocus="milSugerir(\''+k+'\')" oninput="set(\''+k+'\',this.value);milSugerir(\''+k+'\',event)" oncompositionend="milSugerir(\''+k+'\')" onkeydown="milTecla(event,\''+k+'\')"><div id="milSug-'+k+'" hidden style="position:absolute;top:100%;left:0;right:0;z-index:30;max-height:260px;overflow:auto;background:#fff;border:1px solid #cbd5df;border-radius:6px;box-shadow:0 6px 14px #0002;padding:5px" aria-live="polite"></div></div>';
+}
+function milOcultar(k){
+  const host=$('milSug-'+k),input=$('f-'+k);
+  if(host){host.hidden=true;host.replaceChildren();}
+  if(input)input.setAttribute('aria-expanded','false');
+  if(militarAtivo===k)militarAtivo='';
+}
+function milSair(e,k){if(!e.currentTarget.contains(e.relatedTarget))milOcultar(k);}
+function milSugerir(k,event){
+  if(event?.isComposing)return;
+  const input=$('f-'+k),host=$('milSug-'+k);if(!input||!host)return;
+  if(militarAtivo&&militarAtivo!==k)milOcultar(militarAtivo);
+  militarAtivo=k;host.replaceChildren();
+  const rows=milLocalSearch(input.value);
+  host.hidden=!rows.length;input.setAttribute('aria-expanded',String(!!rows.length));
+  for(const p of rows){
+    const b=document.createElement('button');b.type='button';b.className='secondary';b.dataset.militarGrupo=milGroup(k);
+    b.style.cssText='display:block;width:100%;text-align:left;white-space:normal;margin:3px 0;padding:8px 10px;font-weight:400';
+    const nome=document.createElement('span');nome.style.cssText='display:block;font-weight:600';nome.textContent=p.nome;
+    const mat=document.createElement('span');mat.style.cssText='display:block;font-size:12px';mat.textContent='Matrícula: '+p.mat;
+    const grad=document.createElement('span');grad.style.cssText='display:block;font-size:12px';grad.textContent=p.grad;
+    b.append(nome,mat,grad);
+    b.onclick=()=>milSelecionar(k,p);
+    b.onkeydown=e=>{
+      if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const next=e.key==='ArrowDown'?b.nextElementSibling:b.previousElementSibling;if(next?.tagName==='BUTTON')next.focus();else if(e.key==='ArrowUp')input.focus();}
+      else if(e.key==='Escape'){e.preventDefault();input.focus();milOcultar(k);}
+    };host.append(b);
+  }
+}
+function milTecla(e,k){
+  if(e.isComposing)return;
+  const first=$('milSug-'+k)?.querySelector('button');
+  if(e.key==='ArrowDown'&&first){e.preventDefault();first.focus();}
+  else if(e.key==='Enter'&&first){e.preventDefault();first.click();}
+  else if(e.key==='Escape')milOcultar(k);
+}
+function milSelecionar(k,p){
+  const g=milGroup(k);if(!MIL_ROLES.includes(g)||!$('f-'+g)||!milItem(p))return;
+  const other=k===g?g+'Mat':g,old=String(s[other]||'').trim(),next=k===g?p.mat:p.nome;
+  if(old&&milNorm(old)!==milNorm(next)&&!confirm('Substituir a identificação do militar pelo cadastro selecionado?'))return;
+  milOcultar(k);
+  s[g]=p.nome;s[g+'Mat']=p.mat;if(p.grad)s[g+'Grad']=p.grad;
+  if(save())milLocalRemember(p);
+  render();$('f-'+k)?.focus();milOcultar(k);
+}
+function milFieldGroup(el){
+  if(!el)return '';
+  const match=String(el.id||'').match(/^f-(resp|anterior|prox)(?:Mat|Grad)?$/);
+  return match?match[1]:(el.closest?.('[data-militar-grupo]')?.dataset.militarGrupo||'');
+}
+function milRememberRole(g){
+  if(!MIL_ROLES.includes(g)||!$('f-'+g)||storageProblem||conflict)return false;
+  return milLocalRemember({nome:s[g],mat:s[g+'Mat'],grad:s[g+'Grad']});
+}
+function milFinish(e){
+  const g=milFieldGroup(e.target);if(!g||milFieldGroup(e.relatedTarget)===g)return;
+  if(!e.relatedTarget){
+    const original=$('f-'+g);queueMicrotask(()=>{if($('f-'+g)===original&&milFieldGroup(document.activeElement)!==g)milRememberRole(g);});return;
+  }
+  milRememberRole(g);
+}
+function milRememberVisible(){for(const g of MIL_ROLES)milRememberRole(g);}
+
 function campoNomePreCadastro(i){
   const id='pn-'+i;
   return '<div class="field" id="preCadastroNomeWrap" style="position:relative" onfocusout="sairPreCadastro(event)"><label for="'+id+'">Nome completo</label><input id="'+id+'" autocomplete="off" type="text" aria-controls="preCadastroResultados" aria-expanded="false" onfocus="sugerirPreCadastro(event)" oninput="sugerirPreCadastro(event)" oncompositionend="sugerirPreCadastro(event)" onkeydown="teclaPreCadastro(event)"><div id="preCadastroResultados" hidden style="position:absolute;top:100%;left:0;right:0;z-index:30;max-height:260px;overflow:auto;background:#fff;border:1px solid #cbd5df;border-radius:6px;box-shadow:0 6px 14px #0002;padding:5px" aria-live="polite"></div></div>';
@@ -259,13 +369,13 @@ function resizeRoutineObs(el){el.style.height='auto';el.style.height=Math.max(75
 function docCounts(){return [s.docs.length,...['Recebido','Entregue','Pendente'].map(v=>s.docs.filter(d=>d.situacao===v).length)]}
 function docStats(){return '<div class="stats" id="docStats" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin-bottom:14px">'+['Total de documentos','Recebidos','Entregues','Pendentes'].map((label,i)=>'<div class="stat">'+label+'<b>'+docCounts()[i]+'</b></div>').join('')+'</div>'}
 function refreshDocStats(){const host=$('docStats');if(host)host.querySelectorAll('b').forEach((el,i)=>el.textContent=docCounts()[i])}
-function render(){ preCadastroAtivo=false; $('nav').innerHTML=nav.map(n=>`<button class="${tab===n?'active':''}" onclick="go('${n}')">${n}</button>`).join('');let h='';if(tab==='Início')h=homeDashboard();
-if(tab==='Serviço')h=panel('Identificação da Parte Diária',`<p class="muted">Informe as datas e os horários do serviço conforme o turno realizado.</p><div class="fields">${field('Número da Parte Diária (sem o ano)','num')}${rankField('Posto / graduação do permanência responsável','respGrad')}${field('Nome do permanência responsável','resp')}${field('Matrícula do permanência responsável','respMat')}${shiftFields()}${rankField('Posto / graduação do militar anterior','anteriorGrad')}${field('Assumi o serviço de (nome)','anterior')}${field('Matrícula do militar anterior (opcional)','anteriorMat')}</div>`);
+function render(){ preCadastroAtivo=false;militarAtivo=''; $('nav').innerHTML=nav.map(n=>`<button class="${tab===n?'active':''}" onclick="go('${n}')">${n}</button>`).join('');let h='';if(tab==='Início')h=homeDashboard();
+if(tab==='Serviço')h=panel('Identificação da Parte Diária',`<p class="muted">Informe as datas e os horários do serviço conforme o turno realizado.</p><div class="fields">${field('Número da Parte Diária (sem o ano)','num')}${rankField('Posto / graduação do permanência responsável','respGrad')}${milCampo('Nome do permanência responsável','resp')}${milCampo('Matrícula do permanência responsável','respMat')}${shiftFields()}${rankField('Posto / graduação do militar anterior','anteriorGrad')}${milCampo('Assumi o serviço de (nome)','anterior')}${milCampo('Matrícula do militar anterior (opcional)','anteriorMat')}</div>`);
 if(tab==='Rotina')h=panel('1. Rotina do serviço (Checklist)',`<p class="form-instruction">A rotina do serviço consiste em um checklist das atividades que deverão ser realizadas pelo Permanência durante o turno, permitindo acompanhar o cumprimento das tarefas, registrar observações e identificar eventuais pendências.</p><div class="scroll"><table class="routine-checklist"><thead><tr><th style="width:39%">Atividade</th><th style="width:23%">Situação</th><th style="width:38%">Observações</th></tr></thead><tbody>${s.rot.map((r,i)=>`<tr><td style="font-size:13px;font-weight:600">${activities[i]}</td><td><select aria-label="Situação da atividade ${i+1}" onchange="sr(${i},'status',this.value)">${['','C','P','NA'].map(v=>`<option ${v===r.status?'selected':''} value="${v}">${({C:'Cumprida',P:'Pendente',NA:'Não aplicável'})[v]||'Selecione'}</option>`).join('')}</select></td><td><textarea rows="3" aria-label="Observações da atividade ${i+1}" style="min-height:75px;resize:vertical" oninput="resizeRoutineObs(this);sr(${i},'obs',this.value)">${esc(r.obs)}</textarea></td></tr>`).join('')}</tbody></table></div>`);
 if(tab==='Pessoas')h=panel('2. Entrada e saída de pessoas',`<p class="form-instruction">O Permanência deverá controlar e registrar a entrada e a saída de visitantes, prestadores de serviço e militares de outras unidades, conferindo a identificação, o destino e a autorização de ingresso, realizando a checagem obrigatória no CADG e garantindo o controle da entrega e da devolução dos crachás.</p><p class="muted">Conforme o modelo: V (visitante), PS (prestador de serviço), PM (militar de outra unidade). Consulta ao SIGO somente para V e PS, pelos meios institucionais autorizados. Indique a autorização de ingresso. A checagem no CADG é uma confirmação manual separada, pelos meios autorizados; não há integração nem decisão automática de ingresso.</p><div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin-bottom:14px"><div class="stat">Total de ingressos<b>${s.people.length}</b></div><div class="stat">Visitantes<b>${s.people.filter(p=>p.cat==='V').length}</b></div><div class="stat">Prestadores<b>${s.people.filter(p=>p.cat==='PS').length}</b></div><div class="stat">Militares<b>${s.people.filter(p=>p.cat==='PM').length}</b></div></div><p class="muted">Cadastre uma pessoa por vez. O total aumenta automaticamente após registrar a entrada. Em seguida, preencha o próximo cadastro.</p>${drafts.Pessoas?.length>1?`<p class="notice">Há ${drafts.Pessoas.length} cadastros em edição recuperados da versão anterior. Registre ou descarte cada um para avançar.</p>`:''}<div id="personForms" class="person-forms">${personForm(0)}</div><p id="preCadastroStatus" class="muted" role="status"></p><p class="muted">Registre somente o resultado da checagem e, se houver alteração, a informação estritamente necessária e as providências autorizadas. Não transcreva antecedentes, dados de terceiros ou informações sigilosas do CADG.</p><div class="actions"><button onclick="addPerson()">Registrar entrada</button><button class="secondary" onclick="discardDraft()">Limpar cadastro em edição</button></div><h3>Registros do serviço (${s.people.length})</h3><div class="scroll"><table><thead><tr><th>Nome / categoria</th><th>Destino / autorização</th><th>Crachá</th><th>Entrada</th><th>Saída</th><th>Devolução</th><th>Checagem CADG</th><th>Ação</th></tr></thead><tbody>${s.people.map((p,i)=>`<tr data-sigep-id="${esc(p._sigepId)}"><td>${esc(personName(p))} · ${esc(p.cat)}<br><small>${esc(p.doc)} ${esc(p.placa)}</small>${p.prestacao?`<br><small>${esc(p.prestacao)}</small>`:''}</td><td><input aria-label="Destino / autorização" value="${esc(p.destino)}" onchange="sp(${i},'destino',this.value)"></td><td>${esc(p.cracha)}</td><td>${esc(p.entrada)}</td><td><input autocomplete="off" type="time" aria-label="Saída" value="${esc(p.saida)}" onchange="sp(${i},'saida',this.value)">${!p.saida?`<button onclick="sp(${i},'saida',time())">Saída agora</button>`:''}</td><td><select aria-label="Devolução" onchange="sp(${i},'devolucao',this.value)">${['','Sim','Não','NA'].map(v=>`<option ${v===p.devolucao?'selected':''}>${v}</option>`).join('')}</select></td><td>${esc(cadgLabel(p))}<br><small>${esc(p.cadgHora||'')} ${esc(p.cadgObs||'')}</small>${`<button class="secondary" onclick="confirmCadg(${i})">${cadgNeedsReview(p)?'Informar resultado':'Atualizar checagem'}</button>`}</td><td><button class="secondary" onclick="remove('people',${i})">Excluir</button></td></tr>`).join('')}</tbody></table></div>`);
 if(tab==='Documentos')h=panel('3. Protocolo de documentos oficiais',`<p class="form-instruction">O Permanência deverá realizar o controle e o registro de todos os documentos oficiais recebidos durante o serviço, garantindo a correta identificação, o número do protocolo, o encaminhamento ao setor responsável e a conferência do recebimento, registrando eventuais pendências para conhecimento do seu substituto.</p>${docStats()}<div class="fields">${entry('Hora','dh','time',time())}${entry('Remetente / identificação','dr')}${entry('Tipo de documento','dn')}${entry('Número do protocolo','dproto')}${entry('Destinatário / setor','dd')}${select('Situação','ds',[['Recebido','Recebido'],['Entregue','Entregue'],['Pendente','Pendente']])}</div><div class="actions"><button onclick="addDoc()">Adicionar documento</button><button class="secondary" onclick="discardDraft()">Limpar cadastro em edição</button></div><h3>Documentos registrados (${s.docs.length})</h3><div class="scroll"><table><thead><tr><th>Hora</th><th>Remetente</th><th>Tipo de documento</th><th>Nº do protocolo</th><th>Setor</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${s.docs.map((d,i)=>`<tr data-sigep-id="${esc(d._sigepId)}"><td>${esc(d.hora)}</td><td>${esc(d.remetente)}</td><td>${esc(d.documento)}</td><td>${esc(d.protocolo||'—')}</td><td>${esc(d.destino)}</td><td><select onchange="sd(${i},'situacao',this.value)">${['Recebido','Entregue','Pendente'].map(v=>`<option ${v===d.situacao?'selected':''}>${v}</option>`).join('')}</select></td><td><button class="secondary" onclick="remove('docs',${i})">Excluir</button></td></tr>`).join('')}</tbody></table></div>`);
 if(tab==='Alterações')h=panel('4. Alterações e conferência do serviço',`${field('Material','mat','textarea')}${field('Pessoal (alterações)','pes','textarea')}${field('Outras alterações','alt','textarea')}${field('Observação do Permanência (opcional)','observacao','textarea')}${field('Pendências / conferências (opcional)','pendencias','textarea')}${field('Providência para o próximo turno (opcional)','providencia','textarea')}<button class="secondary" onclick="for(let k of ['mat','pes','alt'])if(!s[k])set(k,'Sem alteração.');render()">Preencher campos vazios como sem alteração (após conferência)</button>`);
-if(tab==='Finalizar'){h=panel('5. Passagem de serviço',`<p class="form-instruction">Ao término do serviço, o Permanência deverá conferir todas as informações registradas no sistema, pois os dados inseridos durante o turno serão utilizados automaticamente na elaboração da Parte Diária. Após a conferência, deverá realizar o download da Parte Diária, garantindo o armazenamento do documento para posterior assinatura e encaminhamento ao setor responsável. Somente após salvar o documento e repassar as alterações e pendências ao seu substituto, o Permanência deverá encerrar o serviço no sistema, guardando uma cópia no histórico local. O download é indispensável para preservar os registros antes de iniciar um novo turno.</p><div class="fields">${rankField('Posto / graduação do substituto legal','proxGrad')}${field('Nome do substituto legal','prox')}${field('Matrícula do substituto legal (opcional)','proxMat')}</div><p>Fiz a passagem do serviço ao meu substituto legal, com as alterações e pendências registradas nesta parte diária e demais ordens em vigor.</p><button type="button" class="secondary" onclick="go('Conferência')">Abrir conferência</button><div class="actions"><button onclick="exportWord()">Gerar parte diária em Word</button><button class="secondary" onclick="preview()">Conferir / imprimir PDF</button><button class="secondary" onclick="emailReport()"><svg aria-hidden="true" focusable="false" width="20" height="16" viewBox="0 0 24 18" style="vertical-align:-3px;margin-right:6px"><path fill="#4285F4" d="M1 18h4V7L0 3v14a1 1 0 0 0 1 1z"/><path fill="#34A853" d="M19 18h4a1 1 0 0 0 1-1V3l-5 4z"/><path fill="#EA4335" d="M5 7l7 5.3L19 7V1l-7 5.3L5 1z"/><path fill="#C5221F" d="M0 3v1l5 4V1L3 .2A2 2 0 0 0 0 2z"/><path fill="#FBBC04" d="M19 1v7l5-4V2a2 2 0 0 0-3-1.8z"/></svg>Abrir no Gmail</button><button class="danger" onclick="newShift()">Encerrar e guardar no histórico</button></div><p class="muted">Salve a Parte Diária e use Abrir no Gmail. Na nova mensagem, informe o destinatário, anexe o arquivo salvo e envie.</p>`)}
+if(tab==='Finalizar'){h=panel('5. Passagem de serviço',`<p class="form-instruction">Ao término do serviço, o Permanência deverá conferir todas as informações registradas no sistema, pois os dados inseridos durante o turno serão utilizados automaticamente na elaboração da Parte Diária. Após a conferência, deverá realizar o download da Parte Diária, garantindo o armazenamento do documento para posterior assinatura e encaminhamento ao setor responsável. Somente após salvar o documento e repassar as alterações e pendências ao seu substituto, o Permanência deverá encerrar o serviço no sistema, guardando uma cópia no histórico local. O download é indispensável para preservar os registros antes de iniciar um novo turno.</p><div class="fields">${rankField('Posto / graduação do substituto legal','proxGrad')}${milCampo('Nome do substituto legal','prox')}${milCampo('Matrícula do substituto legal (opcional)','proxMat')}</div><p>Fiz a passagem do serviço ao meu substituto legal, com as alterações e pendências registradas nesta parte diária e demais ordens em vigor.</p><button type="button" class="secondary" onclick="go('Conferência')">Abrir conferência</button><div class="actions"><button onclick="exportWord()">Gerar parte diária em Word</button><button class="secondary" onclick="preview()">Conferir / imprimir PDF</button><button class="secondary" onclick="emailReport()"><svg aria-hidden="true" focusable="false" width="20" height="16" viewBox="0 0 24 18" style="vertical-align:-3px;margin-right:6px"><path fill="#4285F4" d="M1 18h4V7L0 3v14a1 1 0 0 0 1 1z"/><path fill="#34A853" d="M19 18h4a1 1 0 0 0 1-1V3l-5 4z"/><path fill="#EA4335" d="M5 7l7 5.3L19 7V1l-7 5.3L5 1z"/><path fill="#C5221F" d="M0 3v1l5 4V1L3 .2A2 2 0 0 0 0 2z"/><path fill="#FBBC04" d="M19 1v7l5-4V2a2 2 0 0 0-3-1.8z"/></svg>Abrir no Gmail</button><button class="danger" onclick="newShift()">Encerrar e guardar no histórico</button></div><p class="muted">Salve a Parte Diária e use Abrir no Gmail. Na nova mensagem, informe o destinatário, anexe o arquivo salvo e envie.</p>`)}
 if(tab==='Conferência')h=panel('Conferência do serviço','<div id="conferencia"></div>');
 if(tab==='Histórico')h=historyPanel();const next=nav[nav.indexOf(tab)+1];$('app').innerHTML=h+(['Pessoas','Documentos','Conferência'].includes(tab)?'<p class="notice" id="duplicateNotice" role="status" hidden></p>':'')+(next?'<div class="actions" style="justify-content:flex-end"><button type="button" onclick="go(\''+next+'\')">Próximo →</button></div>':'');restoreDraft();if(tab==='Rotina')$('app').querySelectorAll('.routine-checklist textarea').forEach(resizeRoutineObs);refreshSaveStatus();if(tab==='Pessoas'&&preCadastroAtualizarStatus)preCadastroAtualizarStatus()}
 const val=id=>$(id).value.trim();function cadgLabel(p){return p.cadg==='NA'?'Não aplicável':p.cadg==='Realizada'?'Realizada — resultado não informado':p.cadg||''}
@@ -318,6 +428,7 @@ function hasDraft(){captureDraft();return tab==='Pessoas'?Boolean(drafts.Pessoas
 document.addEventListener('input',()=>{captureDraft();save()});
 document.addEventListener('change',()=>{captureDraft();save()});
 document.addEventListener('focusout',finalizarIdentificacaoPreCadastro);
+document.addEventListener('focusout',milFinish);
 function example(){if(!confirm('Substituir o rascunho por um exemplo fictício?'))return;drafts={Pessoas:null,Documentos:null};s={...blank(),num:'01',turno:'1',ini:'2026-12-28',hi:'08:00',fim:'2026-12-28',hf:'20:00',anterior:'Exemplo A',anteriorGrad:'Sd PM',anteriorMat:'000001',resp:'Exemplo B',respGrad:'Cb PM',respMat:'000000',prox:'Exemplo C',proxGrad:'3º Sgt PM',proxMat:'000002',mat:'Sem alteração.',pes:'Sem alteração.',alt:'Sem alteração.',rot:activities.map((a,i)=>({status:i===4?'NA':'C',obs:i===4?'Não aplicável ao período de teste.':''})),people:[{nome:'Visitante fictício',doc:'TESTE',cat:'V',placa:'',destino:'Administrativo / autorização fictícia',cracha:'03',entrada:'08:15',saida:'09:20',devolucao:'Sim',cadg:'Sem alterações',cadgObs:'',cadgHora:'28/12/2026 08:14 (teste)'}],docs:[{hora:'10:30',remetente:'Setor fictício',documento:'Ofício',protocolo:'TESTE/01',destino:'Administrativo',situacao:'Entregue'}]};save();render()}
 // DOCX: reuse all original package parts, replace only document.xml; ZIP stored with CRC32.
 const NS='http://schemas.openxmlformats.org/wordprocessingml/2006/main',E=new TextEncoder(),D=new TextDecoder();const b64=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));const children=(el,tag)=>Array.from(el.children).filter(x=>x.namespaceURI===NS&&x.localName===tag);function txt(el){return Array.from(el.getElementsByTagNameNS(NS,'t')).map(t=>t.textContent).join('')}function write(el,value,keep=0){let ts=Array.from(el.getElementsByTagNameNS(NS,'t'));if(!ts.length){let p=el.localName==='p'?el:el.getElementsByTagNameNS(NS,'p')[0];if(!p)throw Error('Sem parágrafo no modelo');let r=p.ownerDocument.createElementNS(NS,'w:r'),t=p.ownerDocument.createElementNS(NS,'w:t');r.appendChild(t);p.appendChild(r);ts=[t]}let v=String(value??'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'');ts.forEach((t,i)=>{if(i<keep)return;t.textContent=i===keep?v.split('\n')[0]:'';if(i===keep&&v.includes('\n')){let after=t;for(const line of v.split('\n').slice(1)){let br=t.ownerDocument.createElementNS(NS,'w:br'),next=t.cloneNode(false);next.textContent=line;next.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');after.after(br,next);after=next}}t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve')})}function writePersonIdentification(cell,identification){
