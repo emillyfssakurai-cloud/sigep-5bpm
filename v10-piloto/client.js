@@ -262,6 +262,11 @@ function clienteNuvemSIGEP_() {
     const x=lerEntrega13();
     if(x&&!entregaAtiva13&&!closing&&!exitSaving&&!pendingClose&&navigator.onLine&&ready&&!blocked)void entregaDialog13(x.month,x.id,true);
   }
+  function gmailParte13(data,withBody=true){
+    if(data?.destinatario!=='p3_5bpm@pm.ms.gov.br'||typeof data.assunto!=='string'||typeof data.corpo!=='string')throw Error('Modelo de e-mail da P3 indisponível.');
+    const params={authuser:'bpmcoxim@gmail.com',view:'cm',fs:'1',to:data.destinatario,su:data.assunto,body:withBody?data.corpo:''};
+    return 'https://mail.google.com/mail/?'+Object.entries(params).map(([k,v])=>encodeURIComponent(k)+'='+encodeURIComponent(v)).join('&');
+  }
   async function entregaDialog13(month,id,auto=false,localPdf=null){
     if(entregaAtiva13)return;
     entregaAtiva13=true;
@@ -270,8 +275,8 @@ function clienteNuvemSIGEP_() {
     const heading=text('h2',localPdf?'Parte Diária gerada com sucesso!':auto?'Serviço encerrado com sucesso!':'Assinatura e encaminhamento da Parte Diária');heading.style.color='#19753b';
     const info=text('p',localPdf?'PDF salvo neste navegador. O Drive será atualizado automaticamente.':auto?'Serviço arquivado. Consultando PDF…':'Consulte a situação do PDF.');dialog.append(heading,info);
     const alertHead=text('h3','ATENÇÃO — PROVIDÊNCIAS OBRIGATÓRIAS');alertHead.style.color='#a52222';dialog.append(alertHead);
-    const ol=document.createElement('ol');for(const line of ['Localize e confira a Parte Diária em PDF na pasta Downloads.','Realize a assinatura digital pelo Gov.br.','Baixe o PDF assinado e confira a assinatura no VALIDAR.','Anexe exclusivamente o PDF assinado ao SIGEP.','Confira o texto de encaminhamento à P3 e confirme o envio (simulação nesta versão).'])ol.append(text('li',line));dialog.append(ol);
-    const caution=text('p','Não encaminhe a Parte Diária sem assinatura. Homologação: nenhum e-mail real será enviado.');caution.style.color='#a52222';dialog.append(caution);
+    const ol=document.createElement('ol');for(const line of ['Localize e confira a Parte Diária em PDF na pasta Downloads.','Realize a assinatura digital pelo Gov.br.','Baixe o PDF assinado e confira a assinatura no VALIDAR.','Clique em Abrir e-mail no Gmail. Destinatário, assunto e texto já estarão preenchidos.','Anexe o PDF assinado no Gmail, confira e clique em Enviar. Durante a homologação, não envie dados de teste à P3.'])ol.append(text('li',line));dialog.append(ol);
+    const caution=text('p','Não encaminhe a Parte Diária sem assinatura. O Gmail abre uma mensagem real: na homologação, confira o rascunho sem enviar à P3. O SIGEP não envia e-mails automaticamente.');caution.style.color='#a52222';dialog.append(caution);
     let entregaOcupada=false;
     const bloqueios=new Map();
     function atualizarBotoesEntrega(){for(const [b,disabled] of bloqueios)b.disabled=entregaOcupada||disabled;}
@@ -292,20 +297,35 @@ function clienteNuvemSIGEP_() {
     const retryPdf=btn('Tentar gerar PDF novamente',async()=>prepararPdf13(true));retryPdf.hidden=auto;
     const gov=text('a','Assinar no Gov.br');gov.href='https://assinador.iti.br/';gov.target='_blank';gov.rel='noopener noreferrer';gov.style.cssText='display:block;margin:12px 0';dialog.append(gov);
     const val=text('a','Validar assinatura eletrônica');val.href='https://validar.iti.gov.br/';val.target='_blank';val.rel='noopener noreferrer';val.style.cssText='display:block;margin:12px 0';dialog.append(val);
-    const f=document.createElement('input');f.type='file';f.accept='.pdf,application/pdf';dialog.append(text('label','Anexar PDF assinado'),f);
+    const f=document.createElement('input');f.type='file';f.accept='.pdf,application/pdf';const arquivoLabel=text('label','Anexar PDF assinado ao SIGEP (opcional)');dialog.append(arquivoLabel,f);
     const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';label.append(check,document.createTextNode(' Confirmei a assinatura no VALIDAR e conferi a Parte Diária.'));dialog.append(label);
     f.addEventListener('change',()=>{check.checked=false;});
     const arquivar=btn('Arquivar PDF assinado',async()=>{if(pendingClose?.id===id)throw Error('PDF original aguardando confirmação do Drive. Mantenha o arquivo assinado selecionado e tente novamente.');if(!f.files?.[0]||!check.checked)throw Error('Selecione o PDF assinado e confirme a conferência.');if(f.files[0].size>8*1024*1024)throw Error('PDF acima de 8 MB.');await rpc('anexarAssinado13',month,id,await toBase64(f.files[0]),true);await atualizarEnvio13();});
     const baixarAssinado=btn('Baixar PDF assinado',async()=>downloadPdf13(await rpc('baixarAssinado13',month,id)));
-    const preview=text('pre',localPdf?'Destinatário: P3 do 5º BPM\nAssunto: '+localPdf.nome+'\nAnexo: PDF assinado\n\nEncaminhamento disponível após assinatura e confirmação do arquivo no Drive.':'Consultando o encaminhamento…');preview.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;background:#edf3f7;padding:12px;max-height:320px;overflow:auto';dialog.append(text('h3','E-mail à P3 — prévia automática'),preview);
+    let emailPronto=localPdf?.email||null;
+    const formatEmail=data=>'De (conta prevista): '+data.remetente+'\nPara: '+data.destinatario+'\nAssunto: '+data.assunto+'\nAnexo: PDF assinado (anexar no Gmail)\n\n'+data.corpo;
+    const preview=text('pre',emailPronto?formatEmail(emailPronto):'Consultando o encaminhamento…');preview.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;background:#edf3f7;padding:12px;max-height:320px;overflow:auto';dialog.append(text('h3','E-mail à P3 — prévia automática'),preview);
+    const gmail=btn('Abrir e-mail no Gmail',async()=>{
+      if(!emailPronto)throw Error('Resumo do serviço ainda não disponível.');
+      const url=gmailParte13(emailPronto);
+      if(url.length>12000){
+        info.textContent='Corpo extenso: utilize Copiar corpo do e-mail e cole no Gmail. Anexe o PDF assinado.';
+        window.open(gmailParte13(emailPronto,false),'_blank','noopener,noreferrer');
+      }else window.open(url,'_blank','noopener,noreferrer');
+    });
+    gmail.style.cssText='display:block;margin:10px 0;background:#19753b;color:white;font-weight:600';
+    bloquearEntrega(gmail,!emailPronto);
+    const copyEmail=btn('Copiar corpo do e-mail',async()=>{if(!emailPronto)throw Error('Resumo ainda indisponível.');await navigator.clipboard.writeText(emailPronto.corpo);info.textContent='Corpo do e-mail copiado.';});
+    bloquearEntrega(copyEmail,!emailPronto);
     const situacao=text('p','Verificando anexo…');situacao.setAttribute('role','status');dialog.append(situacao);
     let ultimoEnvio=null,consultaEnvioSeq=0;
     async function atualizarEnvio13(){
       if(pendingClose?.id===id){situacao.textContent='Arquivamento automático pendente. Você já pode assinar o PDF.';bloquearEntrega(simular,true);bloquearEntrega(baixarAssinado,true);bloquearEntrega(arquivar,true);return;}
       const seq=++consultaEnvioSeq;
       const data=await rpc('envioStatus13',month,id);if(!dialog.isConnected||seq!==consultaEnvioSeq)return;
-      ultimoEnvio=data;
-      preview.textContent='De: '+data.remetente+'\nPara: '+data.destinatario+'\nAssunto: '+data.assunto+'\nAnexo: '+(data.anexo?.nome||'Aguardando PDF assinado')+'\n\n'+data.corpo;
+      ultimoEnvio=data;emailPronto=data;
+      preview.textContent=formatEmail(data);
+      bloquearEntrega(gmail,false);bloquearEntrega(copyEmail,false);
       const concluido=data.status==='simulado';
       situacao.textContent=data.erroAnexo|| (concluido?'Simulação registrada em '+new Date(data.simuladoEm).toLocaleString('pt-BR',{timeZone:'America/Campo_Grande'})+' — nenhum e-mail real enviado.':data.anexo?'PDF assinado arquivado; conferência declarada pelo operador. Pronto para simulação.':'Aguardando PDF assinado.');
       bloquearEntrega(simular,!data.podeSimular);bloquearEntrega(baixarAssinado,!data.anexo);bloquearEntrega(arquivar,concluido);f.disabled=concluido;check.disabled=concluido;
@@ -317,6 +337,8 @@ function clienteNuvemSIGEP_() {
       if(!confirm('Confirma a simulação do encaminhamento para '+atual.destinatario+' com o PDF assinado? Nenhum e-mail real será enviado.'))return;
       await rpc('simularEnvio13',month,id);await atualizarEnvio13();
     });bloquearEntrega(simular,true);bloquearEntrega(baixarAssinado,true);
+    const extra=document.createElement('details');extra.style.margin='12px 0';extra.append(text('summary','Arquivamento adicional e simulação (opcional)'));
+    dialog.append(extra);extra.append(arquivoLabel,f,label,arquivar,baixarAssinado,situacao,simular);
     const done=btn('CIENTE',()=>{if(auto&&!pdfUrl13)throw Error('O PDF ainda não foi confirmado. Utilize a opção de tentar novamente.');if(pendingClose?.id!==id)reconhecerEntrega13(month,id);dialog.close();});done.style.cssText='display:block;margin-top:16px;background:#19753b;color:white';dialog.addEventListener('cancel',e=>e.preventDefault());dialog.addEventListener('close',()=>{if(pdfUrl13){const url=pdfUrl13;setTimeout(()=>URL.revokeObjectURL(url),180000);}entregaAtiva13=false;dialog.remove();});
     document.body.append(dialog);dialog.showModal();
     const refreshAfterArchive=localPdf?setInterval(()=>{if(!dialog.isConnected){clearInterval(refreshAfterArchive);return;}if(pendingClose?.id!==id&&navigator.onLine){void atualizarEnvio13().then(()=>{clearInterval(refreshAfterArchive);}).catch(e=>{situacao.textContent=e.message;});}},5000):null;
@@ -797,7 +819,7 @@ function clienteNuvemSIGEP_() {
       }catch(e){if(pendingClose)scheduleClose13();return warn('Não foi possível concluir a preparação local. '+e.message);}finally{closing=false;lock(Boolean(pendingClose));}
       lock(true);$('app').inert=true;$('nav').inert=true;
       status('PDF e Word gerados e salvos neste navegador. Envio automático ao Drive após 30 segundos.','wait');
-      scheduleClose13();void entregaDialog13(staged.month,staged.id,true,{nome:local.nome,base64:local.pdf});return;
+      scheduleClose13();void entregaDialog13(staged.month,staged.id,true,{nome:local.nome,base64:local.pdf,email:envioResumo13_({state:x.state})});return;
     }
     if(!navigator.onLine){status('Encerramento salvo neste navegador. Aguardando conexão para enviar ao Drive.','wait');return;}
     closing=true;lock(true);status('Arquivando serviço e documentos no Drive…');
