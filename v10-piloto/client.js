@@ -1154,10 +1154,11 @@ function clienteNuvemSIGEP_() {
     dlg.addEventListener('cancel',e=>{if(ok.disabled)e.preventDefault()});
     dlg.addEventListener('close',()=>dlg.remove(),{once:true});dlg.showModal();
   }
-  function keyCadastro(old=null){
+  function keyCadastro(old=null,draft=null){
     keyDialog(old?'Editar viatura':'Cadastrar viatura',form=>{
-      const v=old||{};
-      const vinc=keyField(form,'Vinculação',v.vinculo==='outra'?'Outra unidade':'5º BPM',['5º BPM','Outra unidade']);
+      const v=old||draft||{};
+      if(draft)form.append(keyText('p','Confira a identificação, a vinculação e a situação da frota com a P4. A chave não será marcada como presente automaticamente.'));
+      const vinc=keyField(form,'Vinculação',draft?'':v.vinculo==='outra'?'Outra unidade':'5º BPM',['','5º BPM','Outra unidade']);
       const uni=keyField(form,'Qual unidade? (obrigatório se externa)',v.unidade==='5º BPM'?'':v.unidade||'');
       const prefixo=keyField(form,'Prefixo',v.prefixo||''),placa=keyField(form,'Placa',v.placa||''),modelo=keyField(form,'Marca / modelo',v.modelo||'');
       const secao=keyField(form,'Seção / setor responsável',v.secao||''),motivo=keyField(form,'Motivo da permanência (outra unidade)',v.motivo||'');
@@ -1166,7 +1167,7 @@ function clienteNuvemSIGEP_() {
       vinc.onchange=show;show();
       return async()=>{
         const externa=vinc.value==='Outra unidade';
-        if(![prefixo,placa,modelo,secao,guarda].every(x=>x.value.trim())||externa&&!uni.value.trim())throw Error('Preencha todos os campos obrigatórios.');
+        if(!vinc.value||![prefixo,placa,modelo,secao,guarda].every(x=>x.value.trim())||externa&&!uni.value.trim())throw Error('Preencha todos os campos obrigatórios.');
         const viatura={id:v.id||newRecordId(),prefixo:prefixo.value.trim().toUpperCase(),placa:placa.value.trim().toUpperCase().replace(/[\s-]/g,''),modelo:modelo.value.trim(),secao:secao.value.trim(),vinculo:externa?'outra':'bpm',unidade:externa?uni.value.trim():'5º BPM',motivo:motivo.value.trim(),guarda:guarda.value.trim(),obs:obs.value.trim()};
         if(!/^[A-Z0-9]{3,12}$/.test(viatura.placa))throw Error('Confira a placa.');
         const all=[...(keyData?.viaturas||[]),...keyQueue().filter(r=>r.op.tipo==='cadastrar').map(r=>r.op.viatura)];
@@ -1174,6 +1175,28 @@ function clienteNuvemSIGEP_() {
         await keyEnqueue(old?'editar':'cadastrar',{viatura},old?0:60000);
       };
     });
+  }
+  async function keyPreFrota(){
+    if(!navigator.onLine)throw Error('Conecte-se ao Drive para consultar a relação de frota.');
+    const data=await rpc('chaves13PreFrota');
+    if(!Array.isArray(data?.rows))throw Error('Relação de frota inválida.');
+    const dlg=document.createElement('dialog');dlg.style.cssText='width:min(800px,92vw);max-height:85vh;overflow:auto;padding:20px;border-radius:10px';
+    dlg.append(keyText('h2','Pré-cadastro de viaturas — conferência da P4'));
+    dlg.append(keyText('p',data.configurado?'A relação é uma base de conferência. Nenhum registro será ativado automaticamente.':'Relação ainda não configurada pelo administrador.'));
+    const search=keyField(dlg,'Pesquisar relação de frota'),result=document.createElement('div');dlg.append(result);
+    const draw=()=>{
+      result.replaceChildren();const q=keyNorm(search.value);
+      for(const r of data.rows.filter(x=>keyNorm([x.identificadorOriginal,x.placa,x.modelo,x.secao,x.quadro].join(' ')).includes(q))){
+        const box=document.createElement('section');box.className='panel';
+        box.append(keyText('strong',r.identificadorOriginal+' · '+(r.modelo||'Modelo a conferir')),keyText('p',[r.quadro,r.secao,r.statusFrota].filter(Boolean).join(' · ')),keyText('p',r.observacoes||r.proposta||'Conferir identificação e chave.'));
+        const exists=r.placa&&keyData?.viaturas?.some(v=>keyNorm(v.placa).replace(/[\s-]/g,'')===keyNorm(r.placa).replace(/[\s-]/g,''));
+        if(exists)box.append(keyText('p','Já consta no cadastro de viaturas.'));
+        else if(r.statusFrota==='QAP')box.append(keyButton('Preparar cadastro',()=>{if(!confirm('A identificação e a vinculação foram conferidas com a P4?'))return;dlg.close();keyCadastro(null,{prefixo:r.prefixo,placa:r.placa,modelo:r.modelo,secao:r.secao==='***'?'':r.secao});},false));
+        else box.append(keyText('p','Não ativar sem regularização e conferência da P4.'));
+        result.append(box);
+      }
+    };
+    search.oninput=draw;draw();dlg.append(keyButton('Fechar',()=>dlg.close()));document.body.append(dlg);dlg.addEventListener('close',()=>dlg.remove(),{once:true});dlg.showModal();
   }
   function keyMilFields(form){
     const grad=keyField(form,'Posto / graduação — manual','',['',...visitorRankChoices]);
@@ -1247,7 +1270,7 @@ function clienteNuvemSIGEP_() {
     const active=document.activeElement,id=active?.id,start=active?.selectionStart;
     host.replaceChildren();
     const head=keyText('p','Cadastros novos ficam disponíveis localmente e são enviados ao Drive após um minuto. Retiradas e devoluções dependem de confirmação do servidor.');host.append(head);
-    const actions=document.createElement('div');actions.className='actions';actions.append(keyButton('Cadastrar viatura',()=>keyCadastro(),false),keyButton('Atualizar / sincronizar',()=>keyFlush(true)));host.append(actions);
+    const actions=document.createElement('div');actions.className='actions';actions.append(keyButton('Cadastrar viatura',()=>keyCadastro(),false),keyButton('Pré-cadastro de viaturas',keyPreFrota),keyButton('Atualizar / sincronizar',()=>keyFlush(true)));host.append(actions);
     let queue=[];try{queue=keyQueue()}catch(e){keyError=e.message;}
     host.append(keyText('p',keyBusy?'Sincronizando…':keyError?'Atenção: '+keyError:queue.length?queue.length+' operação(ões) aguardando confirmação no Drive.':keyData?'Catálogo consultado no Drive.':'Catálogo ainda não confirmado.'));
     if(queue.length){
