@@ -1044,17 +1044,14 @@ function chaves13Aplicar_(b,op,ctx){
   const id=chaves13Id_(op.viaturaId),v=byId(id);
   if(!v?.ativo||v.condicao!=='Disponível'||aberto(id))throw Error('Chave não disponível ou ainda não conferida.');
   const militar=chaves13Militar_(op.militar),finalidade=chaves13Texto_(op.finalidade,300,true),obs=chaves13Texto_(op.obs,1000);
-  const year=ctx.year,n=b.protocolos.filter(p=>p.ano===year).reduce((m,p)=>Math.max(m,p.numero),0)+1;
-  const protocol={id:opId,viaturaId:id,veiculo:{prefixo:v.prefixo,placa:v.placa,secao:v.secao,unidade:v.unidade},numero:n,ano:year,retirada:{em:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,militar,finalidade,obs},devolucao:null};
-  b.protocolos.push(protocol);result={id:protocol.id,numero:n+'/'+year};
+  const protocol={id:opId,viaturaId:id,veiculo:{prefixo:v.prefixo,placa:v.placa,secao:v.secao,unidade:v.unidade,modelo:v.modelo},retirada:{em:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,militar,finalidade,obs},devolucao:null};
+  b.protocolos.push(protocol);result={id:protocol.id};
  }else if(tipo==='devolver'){
   const id=chaves13Id_(op.protocoloId),p=b.protocolos.find(r=>r.id===id);
   if(!p||p.devolucao)throw Error('Retirada não localizada ou já devolvida.');
-  const militar=chaves13Militar_(op.militar);
-  if(!['Disponível','Com alterações'].includes(op.condicao))throw Error('Condição inválida.');
-  const obs=chaves13Texto_(op.obs,1000,op.condicao==='Com alterações');
-  p.devolucao={em:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,militar,condicao:op.condicao,obs};
-  const v=byId(p.viaturaId);v.condicao=op.condicao;result={id};
+  // A devolução exige somente o ID interno da retirada; horário confirmado pelo servidor.
+  p.devolucao={em:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,condicao:'Disponível',obs:''};
+  const v=byId(p.viaturaId);v.condicao='Disponível';result={id};
  }else throw Error('Operação de chaves inválida.');
  event.result=result;b.auditoria.push(event);b.revision++;
  chaves13Validar_(b);return {changed:true,result};
@@ -1065,10 +1062,19 @@ function chaves13Resumo_(b,serviceId){
 function chaves13Ler_(p){
  const f=arquivo_(p,'chaves-v13.json');return f?chaves13Validar_(JSON.parse(f.getBlob().getDataAsString('UTF-8'))):chaves13Vazio_();
 }
+function chaves13Movimentos_(b){
+ const rows=[];
+ for(const p of b.protocolos){
+  const m=p.retirada.militar;
+  rows.push({id:p.id+':r',tipo:'Retirada',em:p.retirada.em,veiculo:p.veiculo,militar:m,retiradaEm:p.retirada.em});
+  if(p.devolucao)rows.push({id:p.id+':d',tipo:'Devolução',em:p.devolucao.em,veiculo:p.veiculo,militar:m,retiradaEm:p.retirada.em});
+ }
+ return rows.sort((a,b)=>String(b.em).localeCompare(String(a.em))||b.id.localeCompare(a.id));
+}
 function chaves13Consultar_(){
  verificarConta_(false);
  return exclusivo_(()=>{const p=pastas_(),b=chaves13Ler_(p[0]),a=lerEstado_(p[0]),id=a.snapshot?sigepEpoch_(a.snapshot):'primeiro';
- return {revision:b.revision,viaturas:b.viaturas,protocolos:b.protocolos.slice(-100),abertos:b.protocolos.filter(p=>!p.devolucao),resumo:chaves13Resumo_(b,id),serviceId:id};});
+ return {revision:b.revision,viaturas:b.viaturas,protocolos:b.protocolos.slice(-20),movimentos:chaves13Movimentos_(b).slice(0,20),abertos:b.protocolos.filter(p=>!p.devolucao),resumo:chaves13Resumo_(b,id),serviceId:id};});
 }
 function chaves13Operar_(op){
  verificarConta_(false);
@@ -1134,7 +1140,7 @@ function envioResumo13_(a){
  const s=a.state,num=String(s.num||'').replace(/\s*[/_-]\s*\d{4}$/,'')+'/'+String(s.ini||'').slice(0,4);
  const id=[s.respGrad,s.resp,s.respMat].filter(Boolean).join(' '),k=s.chavesResumo||{};
  const assunto='SIGEP – Encaminhamento da Parte Diária nº '+num+' – '+s.ini+' – '+s.turno+'º turno';
- const corpo=['Chefe da P3,','','Encaminho, para conhecimento e providências pertinentes, a Parte Diária do serviço de Permanência do 5º Batalhão de Polícia Militar, devidamente assinada digitalmente.','','IDENTIFICAÇÃO DO SERVIÇO','Parte Diária nº: '+num,'Período: '+s.ini+' '+s.hi+' a '+s.fim+' '+s.hf,'Turno: '+s.turno+'º turno','Permanência responsável: '+id,'','RESUMO DAS ATIVIDADES','Atividades cumpridas: '+s.rot.filter(x=>x.status==='C').length,'Pessoas que ingressaram: '+s.people.filter(x=>!x.herdado).length,'Saídas não registradas: '+s.people.filter(x=>!x.saida).length,'Documentos recebidos: '+s.docs.filter(x=>!x.herdado).length,'Documentos entregues: '+s.docs.filter(x=>x.situacao==='Entregue').length,'Documentos pendentes: '+s.docs.filter(x=>x.situacao!=='Entregue').length,'Chaves retiradas: '+(k.retiradas?.length||0),'Chaves devolvidas: '+(k.devolucoes?.length||0),'Chaves pendentes: '+(k.pendentes?.length||0),'Alterações de material: '+(s.mat||'Não informado'),'Alterações de pessoal: '+(s.pes||'Não informado'),'Outras alterações: '+(s.alt||'Não informado'),'Pendências administrativas: '+(s.pendencias||'Não informado'),'','PASSAGEM DE SERVIÇO','Transmitido por: '+id,'Recebido por: '+[s.proxGrad,s.prox,s.proxMat].filter(Boolean).join(' '),'','As demais informações encontram-se detalhadas na Parte Diária anexa.','','Respeitosamente,',[s.respGrad,s.resp].filter(Boolean).join(' '),'Permanência do 5º BPM','','Mensagem gerada automaticamente pelo SIGEP – Sistema Integrado de Gestão da Permanência.'].join('\n');
+ const corpo=['Chefe da P3,','','Encaminho, para conhecimento e providências pertinentes, a Parte Diária do serviço de Permanência do 5º Batalhão de Polícia Militar, devidamente assinada digitalmente.','','IDENTIFICAÇÃO DO SERVIÇO','Parte Diária nº: '+num,'Período: '+s.ini+' '+s.hi+' a '+s.fim+' '+s.hf,'Turno: '+s.turno+'º turno','Permanência responsável: '+id,'','RESUMO DAS ATIVIDADES','Atividades cumpridas: '+s.rot.filter(x=>x.status==='C').length,'Pessoas que ingressaram: '+s.people.filter(x=>!x.herdado).length,'Saídas não registradas: '+s.people.filter(x=>!x.saida).length,'Documentos recebidos: '+s.docs.filter(x=>!x.herdado).length,'Documentos entregues: '+s.docs.filter(x=>x.situacao==='Entregue').length,'Documentos pendentes: '+s.docs.filter(x=>x.situacao!=='Entregue').length,'Chaves retiradas: '+(k.retiradas?.length||0),'Chaves devolvidas: '+(k.devolucoes?.length||0),'Chaves atualmente retiradas: '+(k.pendentes?.length||0),'Alterações de material: '+(s.mat||'Não informado'),'Alterações de pessoal: '+(s.pes||'Não informado'),'Outras alterações: '+(s.alt||'Não informado'),'Pendências administrativas: '+(s.pendencias||'Não informado'),'','PASSAGEM DE SERVIÇO','Transmitido por: '+id,'Recebido por: '+[s.proxGrad,s.prox,s.proxMat].filter(Boolean).join(' '),'','As demais informações encontram-se detalhadas na Parte Diária anexa.','','Respeitosamente,',[s.respGrad,s.resp].filter(Boolean).join(' '),'Permanência do 5º BPM','','Mensagem gerada automaticamente pelo SIGEP – Sistema Integrado de Gestão da Permanência.'].join('\n');
  return {destinatario:'p3_5bpm@pm.ms.gov.br',assunto,corpo};
 }
 function lerEnvio13_(folder,id){
