@@ -500,7 +500,7 @@ function autenticarGateway_(x) {
   const props=PropertiesService.getScriptProperties();
   const secret=props.getProperty('SIGEP_GATEWAY_SECRET');
   if(!secret || !/^[a-f0-9]{64}$/.test(secret))throw new Error('Acesso negado');
-  if(!x || !Number.isSafeInteger(x.ts) || Math.abs(Date.now()-x.ts)>60000 || !/^[a-f0-9]{32}$/.test(x.nonce||'') || typeof x.payload!=='string' || x.payload.length>20000000 || !/^[a-f0-9]{64}$/.test(x.sig||''))throw new Error('Acesso negado');
+  if(!x || !Number.isSafeInteger(x.ts) || Math.abs(Date.now()-x.ts)>60000 || !/^[a-f0-9]{32}$/.test(x.nonce||'') || typeof x.payload!=='string' || x.payload.length>27000000 || !/^[a-f0-9]{64}$/.test(x.sig||''))throw new Error('Acesso negado');
   const raw=x.ts+'.'+x.nonce+'.'+x.payload;
   const sig=Utilities.computeHmacSha256Signature(raw,secret,Utilities.Charset.UTF_8).map(b=>((b+256)%256).toString(16).padStart(2,'0')).join('');
   if(!igual_(sig,x.sig))throw new Error('Acesso negado');
@@ -522,6 +522,7 @@ function doPost(e) {
     const envelope=JSON.parse(raw);
     autenticarGateway_(envelope);
     body=JSON.parse(envelope.payload);
+    if(envelope.payload.length>20000000&&body.method!=='anexarAssinado13')throw Error('Acesso negado');
   }catch(_){return resposta_({ok:false,error:'Acesso negado'});}
   try{
     const a=body.args;
@@ -1483,12 +1484,12 @@ function chaves13Operar_(op){
 
 
 // Apoio e fluxo de assinatura da versão 13. Homologação: nenhum e-mail real é enviado.
-function pdfBytes13_(blob){
+function pdfBytes13_(blob,limite=8*1024*1024){
  const bytes=blob.getBytes();
- if(bytes.length<8||bytes.length>8*1024*1024||String.fromCharCode(...bytes.slice(0,5).map(b=>(b+256)%256))!=='%PDF-')throw Error('Arquivo PDF inválido ou acima de 8 MB.');
+ if(bytes.length<8||bytes.length>limite||String.fromCharCode(...bytes.slice(0,5).map(b=>(b+256)%256))!=='%PDF-')throw Error('Arquivo PDF inválido ou acima do limite permitido.');
  return bytes;
 }
-function pdfResposta13_(blob,name){const bytes=pdfBytes13_(blob);return {nome:name,base64:Utilities.base64Encode(bytes),size:bytes.length};}
+function pdfResposta13_(blob,name,limite=8*1024*1024){const bytes=pdfBytes13_(blob,limite);return {nome:name,base64:Utilities.base64Encode(bytes),size:bytes.length};}
 function cartilha13_(){
  verificarConta_(false);
  const id=PropertiesService.getScriptProperties().getProperty('SIGEP_CARTILHA_FILE_ID');
@@ -1549,10 +1550,11 @@ function envioResumo13_(a){
  const labels={C:'Cumprida',P:'Pendente',NA:'Não aplicável'};
  const ingressos=people.filter(x=>!x.herdado),recebidos=docs.filter(x=>!x.herdado);
  const turno=String(s.turno)==='24'?'24 horas':['1','2'].includes(String(s.turno))?String(s.turno)+'º turno':'Turno não informado';
- const assunto='SIGEP – Encaminhamento da Parte Diária nº '+num+' – '+s.ini+' – '+turno;
+ const dataBR=v=>{const d=String(v||'');return /^\d{4}-\d{2}-\d{2}$/.test(d)?d.split('-').reverse().join('/'):limpa(d);};
+ const assunto='SIGEP – Encaminhamento da Parte Diária nº '+num+' – '+dataBR(s.ini)+' – '+turno;
  const corpo=[
  'Chefe da P3,','','Encaminho, para conhecimento e providências pertinentes, a Parte Diária do serviço de Permanência do 5º Batalhão de Polícia Militar, devidamente assinada, conforme o procedimento do SIGEP.','','IDENTIFICAÇÃO DO SERVIÇO',
- 'Parte Diária nº: '+num,'Período: '+s.ini+' '+s.hi+' a '+s.fim+' '+s.hf,'Turno: '+turno,'Permanência responsável: '+id,
+ 'Parte Diária nº: '+num,'Período: '+dataBR(s.ini)+' '+s.hi+' a '+dataBR(s.fim)+' '+s.hf,'Turno: '+turno,'Permanência responsável: '+id,
  '','ROTINA DO SERVIÇO','Atividades cumpridas: '+rot.filter(x=>x.status==='C').length+' de '+rot.length,
  ...rot.map((r,i)=>(i+1)+'. '+(atividades[i]||'Atividade')+' — '+(labels[r.status]||limpa(r.status))+(r.obs?.trim()?' | '+r.obs.trim():'')+(r.status==='P'&&r.repasse?.rotina?' | Providência: '+r.repasse.rotina:'')),
  '','PESSOAS E DOCUMENTOS','Pessoas que ingressaram: '+ingressos.length,
@@ -1567,12 +1569,12 @@ function envioResumo13_(a){
  '','PASSAGEM DE SERVIÇO','Assumi o serviço de: '+identificar(s.anteriorGrad,s.anterior,s.anteriorMat),'Permanência responsável pelo turno: '+identificar(s.respGrad,s.resp,s.respMat),'Passei o serviço para: '+identificar(s.proxGrad,s.prox,s.proxMat),'','As demais informações encontram-se detalhadas na Parte Diária anexa.','','Respeitosamente,',[s.respGrad,s.resp].filter(Boolean).join(' '),'Permanência do 5º BPM','','Mensagem gerada automaticamente pelo SIGEP – Sistema Integrado de Gestão da Permanência.'].join('\n');
  return {destinatario:'p3_5bpm@pm.ms.gov.br',remetente:'bpmcoxim@gmail.com',assunto,corpo};
 }
-function digestPdf13_(blob){return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,pdfBytes13_(blob)));}
+function digestPdf13_(blob,limite=8*1024*1024){return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,pdfBytes13_(blob,limite)));}
 function conferirAnexoEnvio13_(folder,id,status){
  const f=arquivo_(folder,id+'-assinado.pdf');
- if(!f||!status?.sha256)throw Error('Anexe o PDF assinado e confirme a conferência.');
+ if(!f||!status?.sha256)throw Error('Anexe o PDF assinado para encaminhamento.');
  const blob=f.getBlob();
- if(digestPdf13_(blob)!==status.sha256)throw Error('O PDF assinado arquivado diverge do anexo confirmado. Solicite conferência administrativa.');
+ if(digestPdf13_(blob,20000000)!==status.sha256)throw Error('O PDF assinado arquivado diverge do anexo confirmado. Solicite conferência administrativa.');
  const original=arquivo_(folder,id+'-original.pdf');
  if(!original||digestPdf13_(original.getBlob())===status.sha256)throw Error('PDF original ausente ou anexo idêntico ao original sem assinatura.');
  return {blob,sha256:status.sha256,tamanho:blob.getBytes().length};
@@ -1612,23 +1614,23 @@ function envioStatus13_(month,id){
 }
 function anexarAssinado13_(month,id,base64,confirmacao){
  verificarConta_(false);
- if(confirmacao!==true||typeof base64!=='string'||base64.length>11500000)throw Error('Confirme a conferência da assinatura e selecione o PDF.');
- const blob=Utilities.newBlob(Utilities.base64Decode(base64),'application/pdf');pdfBytes13_(blob);
+ if(confirmacao!==true||typeof base64!=='string'||base64.length>26666668)throw Error('Selecione um PDF de até 20 MB para encaminhamento.');
+ const blob=Utilities.newBlob(Utilities.base64Decode(base64),'application/pdf');const digest=digestPdf13_(blob,20000000);
  return exclusivo_(()=>{
   const p=pastas_(),a=parteArquivada13_(p,month,id),old=lerEnvio13_(a.folder,id);
   if(['simulado','enviado','envio_incerto','enviando'].includes(old.status))throw Error('Encaminhamento já registrado. Não substitua o anexo.');
   const original=arquivo_(a.folder,id+'-original.pdf');if(!original)throw Error('Gere primeiro o PDF original.');
-  if(digestPdf13_(original.getBlob())===digestPdf13_(blob))throw Error('O PDF é idêntico ao original sem assinatura.');
-  const digest=digestPdf13_(blob),name=id+'-assinado.pdf';
+  if(digestPdf13_(original.getBlob())===digest)throw Error('O PDF é idêntico ao original sem assinatura.');
+  const name=id+'-assinado.pdf';
   gravarImutavel_(a.folder,name,blob);
   gravarImutavel_(pastaMes_(pasta_(p[3],'Historico PDF'),month,true),name,blob);
-  const out={status:'assinatura_declarada_conferida',em:old.sha256===digest&&old.em?old.em:new Date().toISOString(),sha256:digest,verificacao:'Declarada pelo operador; o SIGEP não realiza validação criptográfica.'};
+  const out={status:'assinatura_declarada_conferida',em:old.sha256===digest&&old.em?old.em:new Date().toISOString(),sha256:digest,verificacao:'Arquivo selecionado pelo operador para encaminhamento; assinatura digital e correspondência ao serviço não validadas pelo SIGEP.'};
   json_(a.folder,id+'-encaminhamento.json',out);return out;
  });
 }
 function baixarAssinado13_(month,id){
  verificarConta_(false);
- return exclusivo_(()=>{const p=pastas_(),a=parteArquivada13_(p,month,id),f=arquivo_(a.folder,id+'-assinado.pdf');if(!f)throw Error('PDF assinado não anexado.');return pdfResposta13_(f.getBlob(),nomePdf13_(a.entry).replace(/\.pdf$/,' - ASSINADO.pdf'));});
+ return exclusivo_(()=>{const p=pastas_(),a=parteArquivada13_(p,month,id),f=arquivo_(a.folder,id+'-assinado.pdf');if(!f)throw Error('PDF assinado não anexado.');return pdfResposta13_(f.getBlob(),nomePdf13_(a.entry).replace(/\.pdf$/,' - ASSINADO.pdf'),20000000);});
 }
 function simularEnvio13_(month,id,sha256=null){
  verificarConta_(false);
@@ -1637,7 +1639,7 @@ function simularEnvio13_(month,id,sha256=null){
   if(old.status==='simulado')return old;
   if(modoEnvioP313_(a.entry)!=='homologacao')throw Error('Modo de encaminhamento mudou. Atualize a tela.');
   if(sha256!==null&&old.sha256!==sha256)throw Error('O anexo mudou. Confira novamente.');
-  if(old.status!=='assinatura_declarada_conferida')throw Error('Anexe o PDF assinado e confira a assinatura antes de simular.');
+  if(old.status!=='assinatura_declarada_conferida')throw Error('Anexe o PDF assinado antes de simular.');
   const conf=conferirAnexoEnvio13_(a.folder,id,old),resumo=envioResumo13_(a.entry);
   // Nenhum e-mail real é enviado na homologação. Registro imutável do conteúdo e anexo.
   const out={...old,status:'simulado',simuladoEm:new Date().toISOString(),destino:resumo.destinatario,remetente:resumo.remetente,assunto:resumo.assunto,corpo:resumo.corpo,anexo:{nome:nomePdf13_(a.entry).replace(/\.pdf$/,' - ASSINADO.pdf'),sha256:conf.sha256,tamanho:conf.tamanho},mensagem:'Simulação registrada. Nenhum e-mail foi enviado.'};
