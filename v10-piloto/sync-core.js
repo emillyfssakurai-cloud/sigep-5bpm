@@ -66,5 +66,12 @@ function sigepMerge_(base,local,remote){
     return sigepCopy_(l);
   }
   const snapshot={...remote,state:merge(base.state,local.state,remote.state,['state']),drafts:merge(base.drafts,local.drafts,remote.drafts,['drafts'])};
+  // A primeira assunção confirmada não pode ser substituída por uma aba que ainda não a conhecia.
+  if(!base.state.assumidoEm&&remote.state.assumidoEm&&local.state.assumidoEm!==remote.state.assumidoEm){
+    for(const k of ['assumidoEm','ini','hi','fim','hf','turno','num','periodoManual13','resp','respGrad','respMat','anterior','anteriorGrad','anteriorMat']){
+      if(!sigepEqual_(local.state[k],base.state[k])&&!sigepEqual_(local.state[k],remote.state[k])&&!conflicts.includes('state.'+k))conflicts.push('state.'+k);
+      if(remote.state[k]===undefined)delete snapshot.state[k];else snapshot.state[k]=sigepCopy_(remote.state[k]);
+    }
+  }
   return {snapshot:sigepNormalize_(snapshot),conflicts,epochConflict:false};
 }
