@@ -285,8 +285,6 @@ function milLocalRows(grupo='permanencia'){
   const map=new Map(rows.map(x=>[milNorm(x.mat),x]));
   // A identificação confirmada no catálogo prevalece sobre a cópia antiga local.
   if(preCadastroMilitares13)for(const x of preCadastroMilitares13(grupo))map.set(milNorm(x.mat),x);
-  // Chaves também consulta a Permanência; a consulta inversa é proibida.
-  if(grupo==='chaves')for(const x of milLocalRows('permanencia'))map.set(milNorm(x.mat),x);
   return [...map.values()];
 }
 function milLocalSearch(q,grupo='permanencia'){
@@ -297,11 +295,6 @@ function milLocalSearch(q,grupo='permanencia'){
 }
 function milLocalRemember(p,grupo='permanencia'){
   const item=milItem(p);if(!item||!item.grad)return false;
-  // Reutilizar o cadastro da Permanência, sem duplicá-lo no catálogo de chaves.
-  if(grupo==='chaves'){
-    const cadastrado=milLocalRows('permanencia').find(x=>milNorm(x.mat)===milNorm(item.mat));
-    if(cadastrado)return milNorm(cadastrado.nome)===milNorm(item.nome);
-  }
   try{
     const key=milCacheKey(item.mat,grupo),raw=localStorage.getItem(key),old=raw?milItem(JSON.parse(raw)):null;
     const known=milLocalRows(grupo).find(x=>milNorm(x.mat)===milNorm(item.mat));
@@ -317,8 +310,7 @@ function milAviso13(el,nome,mat,grad,grupo='permanencia'){
   if(!el)return;
   const p=milItem({nome,mat,grad});
   if(!p||!p.grad){sigepCadastroAviso13(el);return;}
-  const origem=grupo==='chaves'&&milLocalRows('permanencia').some(x=>milNorm(x.mat)===milNorm(p.mat))?'permanencia':grupo;
-  const status=preCadastroSituacao13?.({nome:p.nome,doc:p.mat,cat:'PM',grupo:origem});
+  const status=preCadastroSituacao13?.({nome:p.nome,doc:p.mat,cat:'PM',grupo});
   if(status)sigepCadastroAviso13(el,status.estado,status.detalhe);
   else sigepCadastroAviso13(el);
 }
