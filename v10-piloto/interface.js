@@ -819,13 +819,6 @@ function makeDoc(a){
   if(a.observacao.trim())writeSummaryParagraph(p[14],'Observação do Permanência:',[a.observacao.trim()],true);
   else p[14].remove();
   writeSummaryParagraph(p[15],'Resumo:',[summaryTotal(a)],true);
-  const followup=followupRows(a);
-  if(followup.length){
-    const table=t[2].cloneNode(true);
-    configureWordTable(table,followupHeaders,tableWidths[3]);
-    fillRows(table,followup);
-    p[15].after(table);
-  }
   [routineHeaders,peopleHeaders,documentHeaders].forEach((headers,i)=>configureWordTable(t[i],headers,tableWidths[i]));
   [routineRows(a),peopleRows(a),documentRows(a)].forEach((rows,i)=>fillRows(t[i],rows));
   children(children(p[17],'pPr')[0],'jc')[0].setAttributeNS(NS,'w:val','both');
@@ -851,7 +844,6 @@ const ct=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=c&1
   return '<table><colgroup>'+widths.map(w=>'<col style="width:'+w+'%">').join('')+'</colgroup><thead><tr>'+headers.map(label=>'<th>'+esc(label)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(cell=>'<td>'+(cell&&typeof cell==='object'?esc(cell.name)+' <strong>'+esc(cell.category)+'</strong>'+esc(cell.service):esc(cell))+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
 }
 function report(a){
-  const followup=followupRows(a);
   return `<h1>${esc(documentTitle(a))}</h1>
   <p class="report-period"><b>Período:</b> ${esc(shiftLabel(a))} - das ${esc(horaBR(a.hi))} de ${esc(dateBR(a.ini))} às ${esc(horaBR(a.hf))} de ${esc(dateBR(a.fim))}.</p>
   <p><b>Assunção de serviço:</b> ${esc(assumption(a))}</p>
@@ -862,7 +854,6 @@ function report(a){
   <p><b>Material:</b> ${esc(a.mat)}</p><p><b>Pessoal:</b> ${esc(a.pes)}</p><p><b>Outras alterações:</b> ${esc(a.alt)}</p>
   ${a.observacao.trim()?'<p><b>Observação do Permanência:</b> '+esc(a.observacao.trim())+'</p>':''}
   <p><b>Resumo:</b> ${esc(summaryTotal(a))}</p>
-  ${followup.length?reportTable(followupHeaders,followup,tableWidths[3]):''}
   <h3>5. Passagem de serviço</h3><p class="report-handover">${esc(handover(a))}</p>
   <div class="report-signoff"><p class="report-date">${esc(closingDate(a))}</p><p class="signature">_________________________________________<br><b>${esc(signatureName(a))}</b><br>${esc(signatureMat(a))}</p></div></div>`;
 }
