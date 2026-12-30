@@ -393,7 +393,7 @@ function conferirNumero13_(p,entry){
  if(numerosAno13_(p,year).has(num))throw Error('Já existe uma Parte Diária com este número e ano. Confira o histórico.');
 }
 
-function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64) {
+function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64,pdfBase64) {
   verificarConta_(false);
   validarSnapshot_(snapshot);
   if(snapshot.archiveVersion!==2||snapshot.history.length!==1)throw new Error('Atualize o SIGEP para a versão mensal.');
@@ -401,6 +401,8 @@ function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64) {
   if (typeof wordBase64 !== 'string' || wordBase64.length > 14000000) throw new Error('Documento inválido ou muito grande.');
   const bytes = Utilities.base64Decode(wordBase64);
   if (bytes.length < 4 || bytes[0] !== 80 || bytes[1] !== 75 || bytes[2] !== 3 || bytes[3] !== 4) throw new Error('O arquivo não tem formato ZIP/DOCX válido.');
+  let pdf=null;
+  if(pdfBase64!==undefined){if(typeof pdfBase64!=='string'||pdfBase64.length>11200000)throw Error('PDF local inválido.');pdf=Utilities.newBlob(Utilities.base64Decode(pdfBase64),'application/pdf',id+'-original.pdf');pdfBytes13_(pdf);}
   const entry = snapshot.history[snapshot.history.length-1];
   if (!entry || entry.id !== id) throw new Error('Serviço encerrado não encontrado.');
   const data = mesRegistro_(entry);
@@ -414,6 +416,7 @@ function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64) {
     if(mesAnterior&&lerIndice_(mesAnterior).some(x=>x.id===id)){
       const f=arquivo_(mesAnterior,id+'.json');
       if(!f||JSON.stringify(JSON.parse(f.getBlob().getDataAsString('UTF-8')))!==JSON.stringify(entry))throw new Error('Identificador já utilizado por outro serviço.');
+      if(pdf){gravarImutavel_(mesAnterior,id+'-original.pdf',pdf);gravarImutavel_(pastaMes_(pasta_(p[3],'Historico PDF'),data,true),id+'-original.pdf',pdf);}
       return {revision:atual.revision,savedAt:atual.savedAt,alreadyClosed:true};
     }
     validarRevisao_(atual,revisaoEsperada);
@@ -426,6 +429,7 @@ function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64) {
     const word = gravarImutavel_(mes,arquivoWord,Utilities.newBlob(bytes,'application/vnd.openxmlformats-officedocument.wordprocessingml.document',nomeWord));
     const copiaWord=pastaMes_(pasta_(p[3],'Historico Word'),data,true);
     gravarImutavel_(copiaWord,arquivoWord,Utilities.newBlob(bytes,'application/vnd.openxmlformats-officedocument.wordprocessingml.document',nomeWord));
+    if(pdf){gravarImutavel_(pastaMes_(p[1],data,true),id+'-original.pdf',pdf);gravarImutavel_(pastaMes_(pasta_(p[3],'Historico PDF'),data,true),id+'-original.pdf',pdf);}
     const novo = {revision:atual.revision+1,savedAt:new Date().toISOString(),snapshot:snapshot,recentOps:atual.recentOps||[]};
     json_(p[0],ESTADO_ARQ,novo);
     arquivarRegistro_(p,entry);
@@ -548,7 +552,7 @@ function doPost(e) {
       case 'lerNuvem': if(a.length!==0)throw new Error('Argumentos inválidos.');result=lerNuvem_();break;
       case 'mesclarNuvem': if(a.length!==3)throw new Error('Argumentos inválidos.');result=mesclarNuvem_(...a);break;
       case 'salvarNuvem': if(a.length!==2)throw new Error('Argumentos inválidos.');result=salvarNuvem_(...a);break;
-      case 'encerrarNuvem': if(a.length!==5)throw new Error('Argumentos inválidos.');result=encerrarNuvem_(...a);break;
+      case 'encerrarNuvem': if(a.length!==5&&a.length!==6)throw new Error('Argumentos inválidos.');result=encerrarNuvem_(...a);break;
       default:throw new Error('Operação não permitida.');
     }
     return resposta_({ok:true,mode:'piloto',result});
