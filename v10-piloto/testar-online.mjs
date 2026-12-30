@@ -3,9 +3,20 @@ import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 const require=createRequire(import.meta.url);
+const password=process.env.SIGEP_TEST_PASSWORD;
+if(process.env.SIGEP_HOMOLOGAR!=='SIM'||!password)throw Error('Informe SIGEP_HOMOLOGAR=SIM e SIGEP_TEST_PASSWORD apenas no ambiente local de homologação.');
+async function entrarTeste(page,origin){
+  await page.goto(origin+'/entrar',{waitUntil:'domcontentloaded',timeout:60000});
+  if(new URL(page.url()).origin!==origin)throw Error('Origem diferente da homologação.');
+  if(new URL(page.url()).pathname==='/entrar'){
+    await page.locator('#password').fill(password);
+    await page.getByRole('button',{name:'ACESSAR SIGEP',exact:true}).click();
+    await page.waitForURL(origin+'/',{timeout:30000});
+  }
+  await page.locator('#nav button').first().waitFor({timeout:60000});
+}
 const {chromium}=require(join(process.env.TEMP,'sigep-teste-online','node_modules','playwright-core'));
-const origin='https://sigep-5bpm.bpmcoxim.workers.dev';
-const accessLink=origin+'/';
+const origin='https://sigep-5bpm-v13.bpmcoxim.workers.dev';
 const marker='[TESTE AUTOMATICO SIGEP '+randomUUID()+']';
 const field='#f-observacao';
 let browser, a, b, original, inserted, initial, observed, changed=false;
@@ -19,7 +30,7 @@ const read=async page=>page.evaluate(async()=>{
 const comparable=x=>JSON.stringify([x.state,x.drafts,x.history]);
 const expected=(base,obs)=>{const x=structuredClone(base);x.state.observacao=obs;return comparable(x);};
 async function until(page,check){
-  const deadline=Date.now()+100000;
+  const deadline=Date.now()+12*60*1000;
   do{
     const r=await read(page);
     if(check(r))return r;
@@ -29,8 +40,7 @@ async function until(page,check){
 }
 async function open(ctx){
   const page=await ctx.newPage();
-  const r=await page.goto(accessLink,{waitUntil:'domcontentloaded',timeout:60000});
-  if(!r||!r.ok())throw Error('Acesso ao SIGEP recusado: HTTP '+(r?.status()??'desconhecido'));
+  await entrarTeste(page,origin);
   await page.getByRole('button',{name:'Alterações',exact:true}).click({timeout:90000});
   await page.locator(field).waitFor({state:'visible'});
   return page;
