@@ -163,6 +163,15 @@ function clienteNuvemSIGEP_() {
   'use strict';
   const META = STORAGE_KEY + '-nuvem-v1';
   const PENDING = STORAGE_KEY + '-encerramento-v1';
+  const KEY_RECENT_CACHE=STORAGE_KEY+'-chaves-recentes-v1';
+  function clearRecentKeys(){try{localStorage.removeItem(KEY_RECENT_CACHE)}catch(_){}}
+  function loadRecentKeys(){
+    try{
+      const c=JSON.parse(localStorage.getItem(KEY_RECENT_CACHE)||'null');
+      if(c&&Number.isFinite(c.at)&&Date.now()-c.at>=0&&Date.now()-c.at<12*3600000&&Array.isArray(c.rows)&&c.rows.length<=20&&c.rows.every(r=>r?.id&&r.em&&r.veiculo&&r.militar))return c;
+    }catch(_){}
+    clearRecentKeys();return null;
+  }
   const SYNC_OP=STORAGE_KEY+'-operacao-nuvem-v12';
   let pendingSync=null;
   try{pendingSync=JSON.parse(sessionStorage.getItem(SYNC_OP)||'null')}catch(_){}
@@ -195,7 +204,7 @@ function clienteNuvemSIGEP_() {
       credentials:'same-origin',cache:'no-store',
       body:JSON.stringify({method,args}),signal:AbortSignal.timeout(65000)
     });
-    if(response.status===401){window.location.replace('/entrar');throw Error('Sessão expirada. O rascunho local foi preservado.');}
+    if(response.status===401){clearRecentKeys();window.location.replace('/entrar');throw Error('Sessão expirada. O rascunho local foi preservado.');}
     if(!response.ok){let detail='';try{detail=(await response.json()).error||'';}catch(_){}throw new Error(detail||('Gateway indisponível: HTTP '+response.status));}
     const reply = await response.json();
     if(reply.ok!==true || reply.mode!=='piloto')throw new Error(reply.error||'Resposta da nuvem não confirmada.');
@@ -477,7 +486,7 @@ function clienteNuvemSIGEP_() {
       await flushBeforeExit();
       const r=await fetch('/sair',{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
       if(!r.ok||new URL(r.url).pathname!=='/entrar')throw Error('Saída não confirmada.');
-      window.location.replace('/entrar');
+      clearRecentKeys();window.location.replace('/entrar');
     }catch(e){
       alert('Não foi possível sair com confirmação do Drive. '+e.message+' Seus dados locais foram preservados.');
       exitSaving=false;exitButton.disabled=false;exitButton.textContent='Sair do sistema';
@@ -486,7 +495,7 @@ function clienteNuvemSIGEP_() {
   });
   document.querySelector('header').append(exitButton);
   // Revalida a sessão ao voltar à aba. Não confundir falta de rede com sessão inválida.
-  const checkSession=async()=>{if(exitSaving)return;try{const r=await fetch('/api/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401)window.location.replace('/entrar');}catch(_){}};
+  const checkSession=async()=>{if(exitSaving)return;try{const r=await fetch('/api/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401){clearRecentKeys();window.location.replace('/entrar');}}catch(_){}};
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkSession()});
   window.addEventListener('pageshow',()=>void checkSession());
   const panelCloud=document.createElement('section');
@@ -1042,6 +1051,13 @@ function clienteNuvemSIGEP_() {
   let keyData=null,keyBusy=false,keyTimer=null,keyError='',keySearch='',keyHistorySearch='',keyRefreshedAt=0,keyHistoryNeedsRefresh=false;
   let keyHistoryYear='',keyHistoryMonth='',keyHistoryType='',keyHistoryResult=null,keyHistoryTimer=null,keyHistorySeq=0,keyHistoryLoading=false,keyHistoryError='';
   const keyHistoryCache=new Map();
+  let keyRecent=loadRecentKeys();
+  function keyStoreRecent(rows){
+    // Cópia reduzida para exibição. Não contém matrícula nem estado autoritativo.
+    const safe=rows.slice(0,20).map(r=>({id:r.id,tipo:r.tipo,em:r.em,veiculo:{prefixo:r.veiculo.prefixo,placa:r.veiculo.placa,secao:r.veiculo.secao,unidade:r.veiculo.unidade},militar:{nome:r.militar?.nome||'',graduacao:r.militar?.graduacao||''}}));
+    keyRecent={at:Date.now(),rows:safe};
+    try{localStorage.setItem(KEY_RECENT_CACHE,JSON.stringify(keyRecent))}catch(_){}
+  }
   const keyNorm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();
   function keyQueue(){
     const out=[];
@@ -1064,7 +1080,7 @@ function clienteNuvemSIGEP_() {
     const data=await rpc('chaves13Consultar');
     if(!data||!Array.isArray(data.viaturas)||!Array.isArray(data.abertos)||!Array.isArray(data.protocolos)||!data.resumo)throw Error('Resposta do protocolo inválida.');
     if(keyData?.revision!==data.revision){keyHistoryCache.clear();keyHistoryResult=null;keyHistorySeq++;keyHistoryLoading=false;keyHistoryError='';keyHistoryNeedsRefresh=Boolean(keyHistorySearch.trim()||keyHistoryYear||keyHistoryMonth||keyHistoryType);}
-    keyData=data;keyRefreshedAt=Date.now();return data;
+    keyData=data;keyRefreshedAt=Date.now();if(Array.isArray(data.movimentos))keyStoreRecent(data.movimentos);return data;
   }
   async function keyFlush(force=false){
     if(keyBusy||!navigator.onLine||closing||exitSaving&&!force)return false;
@@ -1181,9 +1197,15 @@ function clienteNuvemSIGEP_() {
     const host=$('chaves13HistResultados');if(!host)return;host.replaceChildren();
     if(keyHistoryLoading)host.append(keyText('p','Consultando histórico…'));
     if(keyHistoryError)host.append(keyText('p',keyHistoryError));
-    const rows=keyHistoryResult?.rows||(!keyHistoryLoading&&!keyHistoryError?keyData?.movimentos||[]:[]);
+    const recent=keyData?.movimentos||keyRecent?.rows||[];
+    const f=keyHistoryFilters(),filtered=f.q||f.ano||f.mes||f.tipo;
+    if(!keyHistoryResult&&!filtered&&(!keyData||!navigator.onLine||keyError)){
+      if(keyData||keyRecent)host.append(keyText('p','Cópia local — última consulta: '+keyStamp(keyRefreshedAt||keyRecent?.at)+'. Não representa necessariamente a localização atual das chaves.'));
+      else host.append(keyText('p','Aguardando primeira consulta ao Drive.'));
+    }
+    const rows=keyHistoryResult?.rows||(!filtered?recent:[]);
     for(const p of rows)host.append(keyText('p',keyStamp(p.em)+' · '+p.tipo+' · '+p.veiculo.prefixo+' / '+p.veiculo.placa+(p.tipo==='Retirada'?' · '+[p.militar.graduacao,p.militar.nome].join(' '):' · Na Permanência')));
-    if(!rows.length&&!keyHistoryLoading&&!keyHistoryError)host.append(keyText('p','Nenhuma movimentação encontrada.'));
+    if(!rows.length&&!keyHistoryLoading&&!keyHistoryError&&(keyData||keyHistoryResult||keyRecent))host.append(keyText('p','Nenhuma movimentação encontrada.'));
     if(keyHistoryResult?.next)host.append(keyButton('Próximos 50 resultados',()=>keyHistoryFetch(keyHistoryResult.next)));
     if(keyHistoryResult?.cursor)host.append(keyButton('Primeiros resultados',()=>keyHistoryFetch(null)));
   }
@@ -1193,7 +1215,7 @@ function clienteNuvemSIGEP_() {
     const cacheKey=JSON.stringify([keyData?.revision,request]);
     keyHistoryError='';keyHistoryLoading=true;keyHistoryRender();
     try{
-      if(!navigator.onLine)throw Error('Sem conexão. A pesquisa completa requer acesso ao Drive.');
+      if(!navigator.onLine)throw Error('Sem conexão. A pesquisa completa requer acesso ao Drive. Limpe os filtros para ver as últimas movimentações disponíveis.');
       let result=keyHistoryCache.get(cacheKey);
       if(!result)result=await rpc('chaves13Historico',request);
       if(seq!==keyHistorySeq)return;
@@ -1315,6 +1337,7 @@ function clienteNuvemSIGEP_() {
   function keyRefreshVisible(){
     if(['Chaves de viaturas','Checkout'].includes(tab)&&!document.hidden&&!keyBusy&&!exitSaving&&!closing&&navigator.onLine&&(!keyData||Date.now()-keyRefreshedAt>=60000))void keyFlush(false);
   }
+  window.addEventListener('offline',()=>{keyDraw();keyCheckoutDraw();});
   render=function(){keyOriginalRender();if(tab==='Chaves de viaturas')keyDraw();if(tab==='Checkout')keyCheckoutDraw();keyRefreshVisible();};
   setInterval(keyRefreshVisible,60000);
   document.addEventListener('visibilitychange',keyRefreshVisible);
