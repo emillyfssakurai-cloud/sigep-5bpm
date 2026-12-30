@@ -345,7 +345,8 @@ function clienteNuvemSIGEP_() {
     const ticket=readEntryTicket();if(!ticket||entrySyncRunning)return;
     if(!navigator.onLine){entryMessage='Entrada salva no navegador. Aguardando conexão para enviar ao Drive.';showEntrySync();return;}
     if(blocked||conflict||storageProblem){entryMessage='Envio da entrada pendente. Confira o aviso de recuperação ou armazenamento.';showEntrySync();return;}
-    if(busy||closing||pendingClose){queueEntrySync(800);return;}
+    if(pendingClose){queueEntrySync(30000);return;}
+    if(busy||closing){queueEntrySync(800);return;}
     entrySyncRunning=true;let retry=0;
     try{
       if(!ready)await boot();
@@ -906,11 +907,12 @@ function clienteNuvemSIGEP_() {
   };
   async function autoSync(){
     if(!closing){void syncPreCatalog();void refreshHistCatalog(true);}
-    if(readEntryTicket()){void flushEntrySync();return;}
     if(blocked||closing||busy||conflict)return;
     if(!ready)await boot();
     if(!ready||blocked||closing||busy||conflict)return;
-    if(pendingClose)await closeCloud(true);else await sync();
+    if(pendingClose)await closeCloud(true);
+    else if(readEntryTicket())await flushEntrySync();
+    else await sync();
   }
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
