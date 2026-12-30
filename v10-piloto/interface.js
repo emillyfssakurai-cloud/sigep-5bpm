@@ -91,7 +91,7 @@ function shiftFields(){
     +'<div class="field"><label for="f-turno">Turno de serviço</label><select id="f-turno" onchange="set(\'turno\',this.value)">'+options.map(([id,label])=>'<option value="'+id+'"'+(id===s.turno?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></div>'
     +field('Hora inicial','hi','time')+field('Data final','fim','date')+field('Hora final','hf','time');
 }
-function set(k,v){s[k]=v;save()}function sr(i,k,v){s.rot[i][k]=v;save()}function sp(i,k,v){captureDraft();s.people[i][k]=v;save();render()}function sd(i,k,v){s.docs[i][k]=v;save();refreshDocStats()}function go(t){captureDraft();if(auto)persist();tab=t;render();window.scrollTo(0,0)}const nav=['Início','Serviço','Rotina','Pessoas','Documentos','Alterações','Conferência','Finalizar','Histórico'];function field(label,k,type='text',full=false){return `<div class="field ${full?'wide':''}"><label for="f-${k}">${label}</label>${type==='textarea'?`<textarea id="f-${k}" oninput="set('${k}',this.value)">${esc(s[k])}</textarea>`:`<input autocomplete="off" id="f-${k}" type="${type}" value="${esc(s[k])}" oninput="set('${k}',this.value)">`}</div>`}function entry(label,id,type='text',val=''){return `<div class="field"><label for="${id}">${label}</label><input autocomplete="off" id="${id}" type="${type}" value="${esc(val)}"></div>`}function select(label,id,options){return `<div class="field"><label for="${id}">${label}</label><select id="${id}">${options.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select></div>`}const rankChoices=['Subten PM','1º Sgt PM','2º Sgt PM','3º Sgt PM','Cb PM','Sd PM','Al Sd PM','Al Cb PM','Al Sgt PM'];
+function set(k,v){s[k]=v;save()}function sr(i,k,v){s.rot[i][k]=v;save()}function sp(i,k,v){captureDraft();s.people[i][k]=v;save();render()}function sd(i,k,v){s.docs[i][k]=v;save();refreshDocStats()}function go(t){if(tab==='Pessoas'&&t!=='Pessoas')salvarPreCadastroDoFormulario();captureDraft();if(auto)persist();tab=t;render();window.scrollTo(0,0)}const nav=['Início','Serviço','Rotina','Pessoas','Documentos','Alterações','Conferência','Finalizar','Histórico'];function field(label,k,type='text',full=false){return `<div class="field ${full?'wide':''}"><label for="f-${k}">${label}</label>${type==='textarea'?`<textarea id="f-${k}" oninput="set('${k}',this.value)">${esc(s[k])}</textarea>`:`<input autocomplete="off" id="f-${k}" type="${type}" value="${esc(s[k])}" oninput="set('${k}',this.value)">`}</div>`}function entry(label,id,type='text',val=''){return `<div class="field"><label for="${id}">${label}</label><input autocomplete="off" id="${id}" type="${type}" value="${esc(val)}"></div>`}function select(label,id,options){return `<div class="field"><label for="${id}">${label}</label><select id="${id}">${options.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select></div>`}const rankChoices=['Subten PM','1º Sgt PM','2º Sgt PM','3º Sgt PM','Cb PM','Sd PM','Al Sd PM','Al Cb PM','Al Sgt PM'];
 const visitorRankChoices=['Cel PM','Ten Cel PM','Maj PM','Cap PM','1º Ten PM','2º Ten PM','Asp Of PM','Al Of PM',...rankChoices];
 function rankOptions(current='',militaryVisitor=false){const v=String(current??'').trim(),ranks=militaryVisitor?visitorRankChoices:rankChoices;const choices=[['',militaryVisitor?'Selecione o posto / graduação':'Selecione a graduação'],...ranks.map(r=>[r,r])];if(v&&!ranks.includes(v))choices.push([v,v+' (registro anterior)']);return choices}
 function rankField(label,k){const current=String(s[k]??'').trim();return `<div class="field"><label for="f-${k}">${esc(label)}</label><select id="f-${k}" onchange="set('${k}',this.value)">${rankOptions(current).map(([v,l])=>`<option value="${esc(v)}" ${v===current?'selected':''}>${esc(l)}</option>`).join('')}</select></div>`}
@@ -101,6 +101,29 @@ const routineInstruction="O Permanência deverá realizar as atividades abaixo d
 
 let preCadastroBuscarLocal=null,preCadastroRegistrar=null,preCadastroAtualizarStatus=null;
 let preCadastroAtivo=false;
+// Gravar somente depois que o policial termina a identificação, nunca a cada letra.
+// O registro de ingresso e a checagem CADG continuam independentes.
+function campoIdentificacaoPreCadastro(el){
+  return Boolean(el&&(/^(pn|pd|pc|pg)-0$/.test(el.id||'')||$('preCadastroNomeWrap')?.contains(el)));
+}
+function salvarPreCadastroDoFormulario(){
+  if(tab!=='Pessoas'||!preCadastroRegistrar||!$('pn-0')||storageProblem||conflict)return;
+  const read=k=>String($(k+'-0')?.value||'').trim();
+  const item={nome:read('pn'),doc:read('pd'),cat:read('pc'),grad:read('pc')==='PM'?read('pg'):''};
+  if(!item.nome||!item.doc||!item.cat||(item.cat==='PM'&&!item.grad))return;
+  captureDraft();if(!persist())return;
+  preCadastroRegistrar(item,true);
+}
+function finalizarIdentificacaoPreCadastro(event){
+  if(tab!=='Pessoas'||!campoIdentificacaoPreCadastro(event.target)||campoIdentificacaoPreCadastro(event.relatedTarget))return;
+  // Se o navegador não informar o próximo elemento, aguardar a saída real do grupo.
+  if(!event.relatedTarget){
+    const original=$('pn-0');
+    queueMicrotask(()=>{if($('pn-0')===original&&!campoIdentificacaoPreCadastro(document.activeElement))salvarPreCadastroDoFormulario();});
+    return;
+  }
+  salvarPreCadastroDoFormulario();
+}
 function campoNomePreCadastro(i){
   const id='pn-'+i;
   return '<div class="field" id="preCadastroNomeWrap" style="position:relative" onfocusout="sairPreCadastro(event)"><label for="'+id+'">Nome completo</label><input id="'+id+'" autocomplete="off" type="text" aria-controls="preCadastroResultados" aria-expanded="false" onfocus="sugerirPreCadastro(event)" oninput="sugerirPreCadastro(event)" oncompositionend="sugerirPreCadastro(event)" onkeydown="teclaPreCadastro(event)"><div id="preCadastroResultados" hidden style="position:absolute;top:100%;left:0;right:0;z-index:30;max-height:260px;overflow:auto;background:#fff;border:1px solid #cbd5df;border-radius:6px;box-shadow:0 6px 14px #0002;padding:5px" aria-live="polite"></div></div>';
@@ -291,6 +314,7 @@ function previewHistory(index){
 function hasDraft(){captureDraft();return tab==='Pessoas'?Boolean(drafts.Pessoas):tab==='Documentos'?Boolean(drafts.Documentos):false}
 document.addEventListener('input',()=>{captureDraft();save()});
 document.addEventListener('change',()=>{captureDraft();save()});
+document.addEventListener('focusout',finalizarIdentificacaoPreCadastro);
 function example(){if(!confirm('Substituir o rascunho por um exemplo fictício?'))return;drafts={Pessoas:null,Documentos:null};s={...blank(),num:'01',turno:'1',ini:'2026-12-28',hi:'08:00',fim:'2026-12-28',hf:'20:00',anterior:'Exemplo A',anteriorGrad:'Sd PM',anteriorMat:'000001',resp:'Exemplo B',respGrad:'Cb PM',respMat:'000000',prox:'Exemplo C',proxGrad:'3º Sgt PM',proxMat:'000002',mat:'Sem alteração.',pes:'Sem alteração.',alt:'Sem alteração.',rot:activities.map((a,i)=>({status:i===4?'NA':'C',obs:i===4?'Não aplicável ao período de teste.':''})),people:[{nome:'Visitante fictício',doc:'TESTE',cat:'V',placa:'',destino:'Administrativo / autorização fictícia',cracha:'03',entrada:'08:15',saida:'09:20',devolucao:'Sim',cadg:'Sem alterações',cadgObs:'',cadgHora:'28/12/2026 08:14 (teste)'}],docs:[{hora:'10:30',remetente:'Setor fictício',documento:'Ofício',protocolo:'TESTE/01',destino:'Administrativo',situacao:'Entregue'}]};save();render()}
 // DOCX: reuse all original package parts, replace only document.xml; ZIP stored with CRC32.
 const NS='http://schemas.openxmlformats.org/wordprocessingml/2006/main',E=new TextEncoder(),D=new TextDecoder();const b64=x=>Uint8Array.from(atob(x),c=>c.charCodeAt(0));const children=(el,tag)=>Array.from(el.children).filter(x=>x.namespaceURI===NS&&x.localName===tag);function txt(el){return Array.from(el.getElementsByTagNameNS(NS,'t')).map(t=>t.textContent).join('')}function write(el,value,keep=0){let ts=Array.from(el.getElementsByTagNameNS(NS,'t'));if(!ts.length){let p=el.localName==='p'?el:el.getElementsByTagNameNS(NS,'p')[0];if(!p)throw Error('Sem parágrafo no modelo');let r=p.ownerDocument.createElementNS(NS,'w:r'),t=p.ownerDocument.createElementNS(NS,'w:t');r.appendChild(t);p.appendChild(r);ts=[t]}let v=String(value??'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'');ts.forEach((t,i)=>{if(i<keep)return;t.textContent=i===keep?v.split('\n')[0]:'';if(i===keep&&v.includes('\n')){let after=t;for(const line of v.split('\n').slice(1)){let br=t.ownerDocument.createElementNS(NS,'w:br'),next=t.cloneNode(false);next.textContent=line;next.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');after.after(br,next);after=next}}t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve')})}function writePersonIdentification(cell,identification){
