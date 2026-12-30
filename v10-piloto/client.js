@@ -25,8 +25,7 @@ function moduloPassagemSIGEP_() {
   }
   function proximo(state) {
     const nova = blank();
-    const periodo = sigepProximoPeriodo_(state);
-    if(periodo)Object.assign(nova,periodo);
+    // O próximo turno só recebe datas e horários ao assumir o serviço.
     // Reutiliza a identificação confirmada na passagem; a graduação pode ser corrigida manualmente.
     Object.assign(nova,{anterior:state.resp||'',anteriorMat:state.respMat||'',anteriorGrad:state.respGrad||'',resp:state.prox||'',respMat:state.proxMat||'',respGrad:state.proxGrad||''});
     const atual = origem(state);
@@ -304,7 +303,7 @@ function clienteNuvemSIGEP_() {
   }
 
   async function preencherNumero13(){
-    if(s.num?.trim()||!s.ini||!navigator.onLine)return;
+    if(!s.assumidoEm||s.num?.trim()||!s.ini||!navigator.onLine)return;
     const year=s.ini.slice(0,4),id=localServiceId;
     const data=await rpc('sugerirNumero13',year,id);
     if(localServiceId===id&&s.ini.slice(0,4)===year&&!s.num?.trim()&&data?.year===year&&data?.serviceId===id&&/^\d+$/.test(data.num)){s.num=data.num;save();renderPreservingFocus();}
@@ -653,8 +652,7 @@ function clienteNuvemSIGEP_() {
         mark(sigepNormalize_({version:1,archiveVersion:2,state:blank(),drafts:{Pessoas:null,Documentos:null},history:[],serviceId:'primeiro'}),0);
       }
       ready=true;blocked=false;remoteCandidate=null;$('cloudRestore').hidden=true;
-      // Só sugerir datas após consultar a nuvem e quando o rascunho realmente estiver vazio.
-      if(!pendingClose&&!exitSaving&&!draftPending()&&sigepPeriodoVazio_(s)){Object.assign(s,sigepPeriodo_());if(!save())throw Error('Não foi possível preservar o período sugerido.');renderPreservingFocus();}
+      // A abertura e a reconexão não definem nem atualizam o período do serviço.
       if(!pendingClose&&!exitSaving)await preencherNumero13();
       status(pendingClose?'Encerramento pendente: o sistema tentará novamente automaticamente. Não altere o serviço.':key(pack())===synced?'Nuvem conectada. Nenhuma alteração pendente.':'Dados locais aguardando sincronização.',key(pack())===synced&&!pendingClose?'ok':'wait');
     }catch(e){ready=false;status('Nuvem indisponível: '+e.message+' — preserve os dados locais.','err');}
@@ -1432,6 +1430,10 @@ function clienteNuvemSIGEP_() {
   window.addEventListener('storage',e=>{if(e.key?.startsWith(keyQueuePrefix)){keyDraw();keySchedule();}});
   window.addEventListener('online',()=>{void keyFlush(false)});
 
+  sigepAposAssumir13=async()=>{
+    try{await preencherNumero13();if(ready&&!busy&&!closing&&!blocked)await sync();}
+    catch(e){status('Assunção registrada localmente; confirme o número e a sincronização: '+e.message,'err');}
+  };
   newShift=closeCloud;
   $('cloudRestore').onclick=async()=>{
     if(!remoteCandidate||!remoteCandidate.snapshot||!confirm('Recuperar a versão do Drive substituirá o rascunho atual. Uma cópia de recuperação será preservada automaticamente neste navegador.'))return;
