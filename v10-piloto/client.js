@@ -290,10 +290,9 @@ function clienteNuvemSIGEP_() {
     const dialog=document.createElement('dialog');dialog.style.cssText='width:min(92vw,680px);padding:24px;border:0;border-radius:12px;color:#17394d';
     const text=(tag,value)=>{const e=document.createElement(tag);e.textContent=value;return e};
     const heading=text('h2',localPdf?'Parte Diária gerada com sucesso!':auto?'Serviço encerrado com sucesso!':'Assinatura e encaminhamento da Parte Diária');heading.style.color='#19753b';
-    const info=text('p',localPdf?'PDF salvo neste navegador. O Drive será atualizado automaticamente.':auto?'Serviço arquivado. Consultando PDF…':'Consulte a situação do PDF.');dialog.append(heading,info);
+    const info=text('p','');info.style.margin='0';info.setAttribute('role','status');dialog.append(heading,info);
     const alertHead=text('h3','ATENÇÃO — PROVIDÊNCIAS OBRIGATÓRIAS');alertHead.style.color='#a52222';dialog.append(alertHead);
     const ol=document.createElement('ol');for(const line of ['Localize e confira a Parte Diária em PDF na pasta Downloads.','Realize a assinatura digital pelo Gov.br.','Baixe o PDF assinado.','Clique em Abrir e-mail no Gmail. Destinatário, assunto e texto já estarão preenchidos.','Anexe o PDF assinado no Gmail, confira e clique em Enviar. Durante a homologação, não envie dados de teste à P3.'])ol.append(text('li',line));dialog.append(ol);
-    const caution=text('p','Não encaminhe a Parte Diária sem assinatura. O Gmail abre uma mensagem real: na homologação, confira o rascunho sem enviar à P3. O SIGEP não envia e-mails automaticamente.');caution.style.color='#a52222';dialog.append(caution);
     let entregaOcupada=false;
     const bloqueios=new Map();
     function atualizarBotoesEntrega(){for(const [b,disabled] of bloqueios)b.disabled=entregaOcupada||disabled;}
@@ -306,10 +305,10 @@ function clienteNuvemSIGEP_() {
       const data=localPdf||await rpc('pdf13',month,id);
       if(!dialog.isConnected)return;
       const next=URL.createObjectURL(blobPdf13(data));if(pdfUrl13)URL.revokeObjectURL(pdfUrl13);pdfUrl13=next;
-      pdfPreview.href=next;pdfPreview.hidden=false;pdfSave.href=next;pdfSave.download=data.nome;pdfSave.hidden=false;
+      pdfPreview.href=next;pdfPreview.hidden=auto;pdfPreview.style.display=auto?'none':'block';pdfSave.href=next;pdfSave.download=data.nome;pdfSave.hidden=auto;pdfSave.style.display=auto?'none':'block';
       retryPdf.hidden=true;
       if(automatico&&(!lerEntrega13()?.pdfLocal||localPdf)){pdfSave.click();}
-      info.textContent=(localPdf?'PDF gerado e salvo neste navegador. Arquivamento automático após 30 segundos. ':'PDF original e cópia de segurança confirmados no Drive. ')+(automatico?'Confira o arquivo na pasta Downloads. ':'')+'Use os links acima se a abertura for bloqueada.';
+      info.textContent='';
     }
     const retryPdf=btn('Tentar gerar PDF novamente',async()=>prepararPdf13(true));retryPdf.hidden=auto;
     const gov=text('a','Assinar no Gov.br');gov.href='https://assinador.iti.br/';gov.target='_blank';gov.rel='noopener noreferrer';gov.style.cssText='display:block;margin:12px 0';dialog.append(gov);
@@ -365,7 +364,6 @@ function clienteNuvemSIGEP_() {
         abrirAbaParte13(tabs?.pdf,pdfUrl13);
         abrirAbaParte13(tabs?.gov,gov.href);
         if(tabs)tabs.used=true;
-        info.textContent+=' A pré-visualização e o Gov.br foram solicitados em novas abas. Se alguma aba não abrir, use os links acima.';
       }else fecharAbasParte13(tabs);
     }catch(e){fecharAbasParte13(tabs);retryPdf.hidden=false;info.textContent='PDF automático não confirmado: '+e.message+' Use a opção de tentar novamente.';}}
     else{try{await prepararPdf13(false);}catch(e){retryPdf.hidden=false;info.textContent=e.message;}}
