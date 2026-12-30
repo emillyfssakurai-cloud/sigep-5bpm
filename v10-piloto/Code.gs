@@ -977,8 +977,11 @@ function preCadastroDemo_(x){
  if(!['V','PS','PM'].includes(cat))throw Error('Categoria inválida.');
  const rank=cat==='PM'?grad:'';
  if(rank&&!/^(Cel|Ten Cel|TC|Maj|Cap|1º Ten|2º Ten|Asp Of|Asp|Cad|Subten|1º Sgt|2º Sgt|3º Sgt|Cb|Sd|Al Sd|Al Cb|Al Sgt|Al Of) PM$/i.test(rank))throw Error('Graduação inválida.');
- return {nome,doc,cat,grad:rank};
+ const grupo=x.grupo||'pessoas';
+ if(!['pessoas','permanencia','chaves'].includes(grupo)||grupo!=='pessoas'&&cat!=='PM')throw Error('Grupo de cadastro inválido.');
+ return {nome,doc,cat,grad:rank,...(grupo==='pessoas'?{}:{grupo})};
 }
+function preCadastroChave13_(r){return JSON.stringify([r.grupo||'pessoas',r.doc]);}
 function lerPreCadastros_(p){
   const f=arquivo_(p,SIGEP_PRE_ARQ);
   if(!f)return {version:1,revision:0,rows:[]};
@@ -987,14 +990,14 @@ function lerPreCadastros_(p){
   if(x.revision===undefined)x.revision=0;
   if(!Number.isSafeInteger(x.revision)||x.revision<0)throw Error('Revisão do pré-cadastro inválida.');
   const rows=x.rows.map(preCadastroDemo_);
-  if(new Set(rows.map(r=>r.doc)).size!==rows.length)throw Error('Documentos duplicados no catálogo. Preserve o arquivo para conferência.');
+  if(new Set(rows.map(preCadastroChave13_)).size!==rows.length)throw Error('Documentos duplicados no catálogo. Preserve o arquivo para conferência.');
   return {...x,rows:rows.map((row,i)=>({...x.rows[i],...row}))};
 }
 function salvarPreCadastro_(x){
   verificarConta_(false);
   const item=preCadastroDemo_(x);
   return exclusivo_(()=>{
-    const p=pastas_()[0],b=lerPreCadastros_(p),i=b.rows.findIndex(r=>r.doc===item.doc);
+    const p=pastas_()[0],b=lerPreCadastros_(p),i=b.rows.findIndex(r=>preCadastroChave13_(r)===preCadastroChave13_(item));
     if(i>=0&&preNorm_(b.rows[i].nome)!==preNorm_(item.nome))throw Error('Documento fictício já cadastrado para outro nome. Confira o identificador.');
     if(i>=0&&sigepEqual_(preCadastroDemo_(b.rows[i]),item))return {saved:true,existing:true};
     if(i<0&&b.rows.length>=5000)throw Error('Limite do banco de demonstração atingido.');
@@ -1010,7 +1013,7 @@ function buscarPreCadastro_(query){
   const q=preNorm_(query);
   if(q.length<3||q.length>100)throw Error('Informe pelo menos três caracteres do nome fictício ou documento de teste.');
   return exclusivo_(()=>{
-    const p=pastas_()[0],rows=lerPreCadastros_(p).rows.map(preCadastroDemo_).filter(r=>preNorm_(r.nome).includes(q)||r.doc.includes(q)).sort((a,b)=>a.nome.localeCompare(b.nome));
+    const p=pastas_()[0],rows=lerPreCadastros_(p).rows.map(preCadastroDemo_).filter(r=>!r.grupo&&(preNorm_(r.nome).includes(q)||r.doc.includes(q))).sort((a,b)=>a.nome.localeCompare(b.nome));
     return {rows:rows.slice(0,20),total:rows.length};
   });
 }
