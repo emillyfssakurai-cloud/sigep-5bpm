@@ -336,6 +336,18 @@ function testarArquivoMensal(source){
     let rejected=false;try{api.encerrarNuvem_(next,n.revision,e.id,'Parte.docx','80,75,3,4,1',pdf+',65')}catch(_){rejected=true}
     assert(rejected,'PDF arquivado substituído');
   });
+  run('Catálogo segregado: Permanência, Pessoas e Chaves independentes',()=>{
+    const a={nome:'Militar fictício',doc:'M-ESCOPO',cat:'PM',grad:'Sd PM'};
+    api.salvarPreCadastro_(a);
+    api.salvarPreCadastro_({...a,grupo:'permanencia'});
+    api.salvarPreCadastro_({...a,grupo:'chaves'});
+    api.salvarPreCadastro_({...a,grupo:'permanencia'});
+    const rows=api.listarPreCadastros_(-1).rows.filter(r=>r.doc===a.doc);
+    assert(rows.length===3&&rows.some(r=>!r.grupo)&&rows.some(r=>r.grupo==='permanencia')&&rows.some(r=>r.grupo==='chaves'),'Catálogos misturados ou duplicados');
+    assert(api.buscarPreCadastro_(a.doc).total===1,'Busca geral retornou militar de catálogo reservado');
+    let rejected=false;try{api.salvarPreCadastro_({...a,grupo:'permanencia',nome:'Outro militar'})}catch(_){rejected=true}
+    assert(rejected,'Duplicidade dentro do mesmo grupo aceita');
+  });
   return report;
 }
 
