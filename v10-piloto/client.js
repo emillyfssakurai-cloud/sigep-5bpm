@@ -838,7 +838,7 @@ function clienteNuvemSIGEP_() {
     finally{busy=false;}
   }
   const toBase64=blob=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('Falha na leitura do Word'));r.readAsDataURL(blob);});
-  const CLOSE_SEND_DELAY13=30000;
+  const CLOSE_SEND_DELAY13=60000;
   let closeTimer13=null,closeRetryBusy13=false;
   function closeDue13(p,now=Date.now()){
     // Encerramentos pendentes das versões anteriores não possuem prazo.
@@ -866,7 +866,7 @@ function clienteNuvemSIGEP_() {
     const quiet=automatic===true;
     const warn=message=>{if(quiet)status(message,'err');else alert(message);};
     if(pendingClose&&closeDue13(pendingClose)>0){
-      status('Encerramento salvo neste navegador. Envio automático ao Drive após 30 segundos.','wait');
+      status('Encerramento salvo neste navegador. Envio automático ao Drive após 1 minuto.','wait');
       scheduleClose13();return;
     }
     if(!pendingClose&&lerEntrega13()){retomarEntrega13();return warn('Conclua a ciência da Parte Diária anterior antes de encerrar outro serviço.');}
@@ -876,7 +876,7 @@ function clienteNuvemSIGEP_() {
       if(quiet)return;
       captureDraft();
       const draftNotice=draftPending()?'Há rascunhos ainda não registrados. Eles serão preservados separadamente e não entrarão na Parte Diária. ':'';
-      if(!confirm(draftNotice+'Encerrar este serviço? O PDF será baixado, a pré-visualização e o Gov.br serão abertos, e o e-mail da P3 ficará pronto no SIGEP. O arquivamento ocorrerá após 30 segundos.'))return;
+      if(!confirm(draftNotice+'Encerrar este serviço? O PDF será baixado, a pré-visualização e o Gov.br serão abertos, e o e-mail da P3 ficará pronto no SIGEP. O arquivamento ocorrerá após 1 minuto.'))return;
       tabs=reservarAbasParte13();
     }
     try{
@@ -920,7 +920,7 @@ function clienteNuvemSIGEP_() {
         guardarEntrega13(staged.month,staged.id,true);
       }catch(e){if(pendingClose)scheduleClose13();return warn('Não foi possível concluir a preparação local. '+e.message);}finally{closing=false;lock(Boolean(pendingClose));}
       lock(true);$('app').inert=true;$('nav').inert=true;
-      status('PDF e Word gerados e salvos neste navegador. Envio automático ao Drive após 30 segundos.','wait');
+      status('PDF e Word gerados e salvos neste navegador. Envio automático ao Drive após 1 minuto.','wait');
       scheduleClose13();
       const entrega=entregaDialog13(staged.month,staged.id,true,{nome:local.nome,base64:local.pdf,email:local.email},tabs);
       tabs=null; // A tela de entrega passa a ser responsável pelas abas reservadas.
