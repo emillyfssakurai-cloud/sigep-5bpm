@@ -312,20 +312,20 @@ function clienteNuvemSIGEP_() {
     const text=(tag,value)=>{const e=document.createElement(tag);e.textContent=value;return e};
     const el=(tag,cls,value='')=>{const e=text(tag,value);e.className=cls;return e};
     const style=text('style',`
-      .sigep-entrega13{box-sizing:border-box;width:min(94vw,780px);max-width:94vw;max-height:94dvh;margin:auto;padding:0;border:1px solid #d9e3eb;border-radius:16px;color:#17394d;background:#f3f6f9;box-shadow:0 24px 80px #071b2b66;font:inherit;overflow:hidden}
+      .sigep-entrega13{box-sizing:border-box;width:min(96vw,960px);max-width:96vw;max-height:94dvh;margin:auto;padding:0;border:1px solid #d9e3eb;border-radius:20px;color:#17394d;background:#f5f7fa;box-shadow:0 24px 80px #071b2b66;font:15px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow:hidden}
       .sigep-entrega13[open]{display:flex;flex-direction:column}
       .sigep-entrega13::backdrop{background:#071b2bb3}
       .sigep-entrega13 *{box-sizing:border-box}
       .sigep-entrega13 [hidden]{display:none!important}
       .sigep-entrega13 h2,.sigep-entrega13 h3,.sigep-entrega13 p{margin:0}
-      .sigep-entrega13 .ent-header{flex:none;padding:17px 23px;background:#fff;border-bottom:1px solid #dce5eb}
+      .sigep-entrega13 .ent-header{flex:none;padding:22px 26px 16px;background:#fff;border-top:5px solid #19753b;border-bottom:1px solid #dce5eb}
       .sigep-entrega13 .ent-kicker{font-size:11px;letter-spacing:.09em;font-weight:700;color:#586e80;text-transform:uppercase}
       .sigep-entrega13 .ent-title{font-size:clamp(18px,2.9vw,24px);line-height:1.25;color:#19753b;margin:4px 0 5px}
       .sigep-entrega13 .ent-sub{font-size:13px;color:#526a7c;line-height:1.4}
-      .sigep-entrega13 .ent-body{overflow:auto;min-height:0;padding:14px 20px;display:grid;gap:10px}
-      .sigep-entrega13 .ent-step{background:#fff;border:1px solid #dce5eb;border-radius:10px;padding:12px 15px;min-width:0}
+      .sigep-entrega13 .ent-body{overflow:auto;min-height:0;padding:20px 24px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:16px;overscroll-behavior:contain}
+      .sigep-entrega13 .ent-step{background:#fff;border:1px solid #dce5eb;border-radius:13px;padding:18px;min-width:0;box-shadow:0 2px 4px #17394d04}
       .sigep-entrega13 .ent-stephead{display:flex;align-items:center;gap:9px;margin-bottom:7px}
-      .sigep-entrega13 .ent-n{display:grid;place-items:center;flex:none;width:25px;height:25px;border-radius:50%;background:#e9eff5;color:#17394d;font-size:13px;font-weight:700}
+      .sigep-entrega13 .ent-n{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:50%;background:#eaf0f7;color:#204e76;font-size:13px;font-weight:700}
       .sigep-entrega13 .ent-step h3{font-size:16px;color:#17394d;line-height:1.25}
       .sigep-entrega13 .ent-help{font-size:13px;color:#4e6475;line-height:1.45;margin-bottom:8px}
       .sigep-entrega13 .ent-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
@@ -334,7 +334,7 @@ function clienteNuvemSIGEP_() {
       .sigep-entrega13 .ent-btn:focus-visible,.sigep-entrega13 .ent-gov:focus-visible,.sigep-entrega13 summary:focus-visible{outline:3px solid #5485bb;outline-offset:2px}
       .sigep-entrega13 .ent-btn:disabled{cursor:not-allowed;opacity:.55}
       .sigep-entrega13 .ent-link{font-size:13px;color:#225a87;text-decoration:underline}
-      .sigep-entrega13 .ent-file{display:block;max-width:100%;width:100%;padding:5px;border:1px dashed #b9c9d7;border-radius:8px;background:#f8fafc;font:inherit;font-size:13px;color:#17394d;min-height:42px}
+      .sigep-entrega13 .ent-file{display:block;max-width:100%;width:100%;padding:16px 10px;border:1.5px dashed #9ab5ca;border-radius:10px;background:#f5f9fd;font:inherit;font-size:13px;color:#17394d;min-height:70px}
       .sigep-entrega13 .ent-file::file-selector-button{border:0;border-radius:5px;background:#e4edf4;color:#17394d;font:inherit;font-weight:650;padding:8px;margin-right:9px;cursor:pointer}
       .sigep-entrega13 .ent-check{display:flex!important;align-items:flex-start;gap:9px;margin-top:9px;font-size:13px;line-height:1.4;font-weight:400;color:#17394d}
       .sigep-entrega13 .ent-check input{flex:none;width:17px!important;height:17px!important;min-height:0;margin:1px 0 0;accent-color:#19753b}
@@ -349,21 +349,39 @@ function clienteNuvemSIGEP_() {
       .sigep-entrega13 .ent-code{display:block;font-size:13px;font-weight:650;margin:8px 0}
       .sigep-entrega13 .ent-code input{display:block;width:100%;margin-top:4px;font:inherit;padding:9px;border:1px solid #cbd8e3;border-radius:7px}
       .sigep-entrega13 .ent-status{font-size:13px;line-height:1.4;color:#425d71;padding:8px 10px;background:#f3f6f9;border-radius:7px;margin-bottom:8px}
-      .sigep-entrega13 .ent-footer{flex:none;background:#fff;border-top:1px solid #dce5eb;padding:11px 20px;display:grid;gap:7px}
-      .sigep-entrega13 .ent-footer-row{display:flex;justify-content:space-between;gap:9px;flex-wrap:wrap}
-      .sigep-entrega13 .ent-send{background:#19753b;border-color:#19753b;color:white;flex:1;font-size:14px;min-height:42px}
+      .sigep-entrega13 .ent-footer{flex:none;background:#fff;border-top:1px solid #dce5eb;padding:14px 24px;display:grid;gap:7px}
+      .sigep-entrega13 .ent-footer-row{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+      .sigep-entrega13 .ent-send{background:#19753b;border-color:#19753b;color:white;min-width:240px;font-size:14px;min-height:46px;order:2}
       .sigep-entrega13 .ent-info{font-size:13px;line-height:1.4;color:#a52222;overflow-wrap:anywhere;max-height:90px;overflow:auto}
       .sigep-entrega13 .ent-info:empty{display:none}
       .sigep-entrega13 .ent-ok{color:#19753b;font-weight:650}
+      .sigep-entrega13 .ent-review{grid-column:1/-1}
+      .sigep-entrega13 .ent-progress{display:inline-flex;align-items:center;gap:8px;margin-top:13px;padding:7px 11px;border-radius:7px;background:#eff5fb;color:#254f73;font-size:13px;font-weight:600}
+      .sigep-entrega13 .ent-progress::before{content:"→";font-size:17px}
+      .sigep-entrega13 .ent-progress.ent-complete::before{content:"✓"}
+      .sigep-entrega13 .ent-step.ent-complete{border-color:#8cba9d}
+      .sigep-entrega13 .ent-step.ent-complete .ent-n{background:#e4f3e9;color:#196539}
+      .sigep-entrega13 .ent-delivery{margin-top:12px}
+      .sigep-entrega13 .ent-status{border-left:3px solid #9ab5ca;margin:0 0 8px}
+      .sigep-entrega13 .ent-meta{grid-template-columns:65px minmax(0,1fr);gap:6px 10px}
+      .sigep-entrega13 .ent-mode{display:inline-block;background:#f4f6f8;border-radius:6px;padding:5px 8px}
+      .sigep-entrega13 .ent-btn:not(:disabled):hover{background:#edf3f8}
+      .sigep-entrega13 .ent-send:not(:disabled):hover{background:#125d2e}
+      .sigep-entrega13 .ent-gov:hover{background:#24536e}
+      .sigep-entrega13 input:focus-visible{outline:3px solid #5485bb;outline-offset:3px}
+      @media(max-width:680px){.sigep-entrega13 .ent-body{grid-template-columns:minmax(0,1fr);padding:12px;gap:12px}.sigep-entrega13 .ent-header{padding:16px}.sigep-entrega13 .ent-step{padding:15px}.sigep-entrega13 .ent-progress{display:flex}.sigep-entrega13 .ent-footer{padding:12px}}
       @media(max-width:480px){.sigep-entrega13 .ent-header{padding:13px 15px}.sigep-entrega13 .ent-body{padding:10px;gap:8px}.sigep-entrega13 .ent-step{padding:10px}.sigep-entrega13 .ent-footer{padding:10px}.sigep-entrega13 .ent-footer-row{flex-direction:column}.sigep-entrega13 .ent-footer-row .ent-btn{width:100%}}
     `);
     const header=el('header','ent-header'),body=el('div','ent-body'),footer=el('footer','ent-footer'),footerRow=el('div','ent-footer-row');
     const heading=el('h2','ent-title',auto?'Serviço encerrado com sucesso!':'Assinatura e encaminhamento da Parte Diária');heading.id='sigep-entrega-titulo13';
-    header.append(el('p','ent-kicker','SIGEP · 5º BPM | PASSAGEM DE SERVIÇO'),heading,el('p','ent-sub','Assine o documento, anexe o PDF e confira o encaminhamento à P3.'));
+    header.append(el('p','ent-kicker','SIGEP · 5º BPM / PARTE DIÁRIA'),heading,el('p','ent-sub','Falta apenas preparar o documento assinado para encaminhar à P3.'));
+    const progresso=el('p','ent-progress','Próximo passo: assine o PDF no Gov.br.');progresso.setAttribute('role','status');header.append(progresso);
     const info=el('p','ent-info');info.setAttribute('role','alert');footer.append(info,footerRow);
     dialog.append(style,header,body,footer);
     function etapa(n,titulo){const section=el('section','ent-step'),head=el('div','ent-stephead');head.append(el('span','ent-n',String(n)),text('h3',titulo));section.append(head);body.append(section);return section;}
-    const etapa1=etapa(1,'Assinar a Parte Diária'),etapa2=etapa(2,'Anexar o PDF assinado'),etapa3=etapa(3,'Conferir o e-mail'),etapa4=etapa(4,'Encaminhar à P3');
+    const etapa1=etapa(1,'Assine no Gov.br'),etapa2=etapa(2,'Anexe o PDF assinado'),etapa3=etapa(3,'Confira e envie à P3');
+    etapa1.classList.add('ent-sign');etapa2.classList.add('ent-attach');etapa3.classList.add('ent-review');
+    const etapa4=el('div','ent-delivery');etapa3.append(etapa4);
     const pdfEstado=el('p','ent-help','Preparando o PDF. Confira o documento antes de assinar.');
     const assinarAcoes=el('div','ent-actions');etapa1.append(pdfEstado,assinarAcoes);
     etapa2.append(el('p','ent-help','Baixe o arquivo assinado no Gov.br e selecione-o abaixo. Limite: 8 MB.'));
@@ -386,18 +404,18 @@ function clienteNuvemSIGEP_() {
       pdfEstado.className='ent-help ent-ok';info.textContent='';
     }
     const retryPdf=btn('Tentar gerar PDF novamente',async()=>prepararPdf13(true),assinarAcoes);retryPdf.hidden=true;
-    const gov=el('a','ent-gov','Assinar no Gov.br ↗');gov.href='https://assinador.iti.br/';gov.target='_blank';gov.rel='noopener noreferrer';assinarAcoes.prepend(gov);
+    const gov=el('a','ent-gov','Assinar no Gov.br');gov.href='https://assinador.iti.br/';gov.target='_blank';gov.rel='noopener noreferrer';assinarAcoes.prepend(gov);
     let emailPronto=localPdf?.email||null,ultimoEnvio=null,consultaEnvioSeq=0;
     const formatEmail=data=>'De: '+data.remetente+'\nPara: '+data.destinatario+'\nAssunto: '+data.assunto+'\n\n'+data.corpo;
     const meta=el('dl','ent-meta'),metaCampos={};
     for(const [rotulo,k] of [['De','remetente'],['Para','destinatario'],['Assunto','assunto']]){const value=text('dd','—');metaCampos[k]=value;meta.append(text('dt',rotulo),value);}
     const detalhes=el('details','ent-message'),preview=text('pre','Consultando o encaminhamento…');
-    detalhes.append(text('summary','Ver mensagem completa'),preview);etapa3.append(meta,detalhes);
+    detalhes.append(text('summary','Ver mensagem completa'),preview);etapa3.prepend(meta,detalhes);etapa3.prepend(etapa3.querySelector('.ent-stephead'));
     function mostrarEmail13(data){for(const k of Object.keys(metaCampos))metaCampos[k].textContent=data?.[k]||'—';preview.textContent=data?formatEmail(data):'Consultando o encaminhamento…';}
     mostrarEmail13(emailPronto);
-    const modoAviso=el('p','ent-mode',emailPronto?'O modo de envio será confirmado antes do encaminhamento.':'');etapa3.append(modoAviso);
+    const modoAviso=el('p','ent-mode',emailPronto?'O modo de envio será confirmado antes do encaminhamento.':'');etapa3.insertBefore(modoAviso,etapa4);
     const f=el('input','ent-file');f.type='file';f.accept='.pdf,application/pdf';f.id='sigep-pdf-assinado';f.setAttribute('aria-label','Selecionar PDF assinado pelo Gov.br');etapa2.append(f);
-    const arquivoEstado=el('p','ent-file-status','Nenhum PDF assinado selecionado.');etapa2.append(arquivoEstado);
+    const arquivoEstado=el('p','ent-file-status','Nenhum PDF assinado selecionado.');arquivoEstado.id='sigep-arquivo-status13';f.setAttribute('aria-describedby',arquivoEstado.id);etapa2.append(arquivoEstado);
     const label=el('label','ent-check'),check=document.createElement('input');check.type='checkbox';label.append(check,text('span','Confirmo que o PDF foi assinado digitalmente e corresponde à Parte Diária deste serviço.'));etapa2.append(label);
     const codigoLabel=el('label','ent-code','Código de autorização do envio');const codigo=document.createElement('input');codigo.type='password';codigo.autocomplete='off';codigo.maxLength=200;codigoLabel.append(codigo);codigoLabel.hidden=true;codigoLabel.style.display='none';etapa4.append(codigoLabel);
     const situacao=el('p','ent-status',pendingClose?.id===id?'Arquivamento no Drive pendente. Você já pode assinar e selecionar o PDF.':'Selecione o PDF assinado e confirme o encaminhamento.');situacao.setAttribute('role','status');etapa4.append(situacao);
@@ -438,7 +456,15 @@ function clienteNuvemSIGEP_() {
       }catch(e){try{await consultarEnvio13();}catch(_){}throw e;}
       finally{codigo.value='';}
     },footerRow);enviar.classList.add('ent-send');bloquearEntrega(enviar,true);
-    f.addEventListener('change',()=>{check.checked=false;atualizarBotao();});check.addEventListener('change',atualizarBotao);codigo.addEventListener('input',atualizarBotao);
+    function atualizarProgresso13(){
+      const file=f.files?.[0],valido=Boolean(file&&file.size<=8*1024*1024&&file.name.toLowerCase().endsWith('.pdf'));
+      const pronto=Boolean(valido&&check.checked||ultimoEnvio?.anexo&&!file);
+      const finalizado=['enviado','simulado'].includes(ultimoEnvio?.status);
+      etapa2.classList.toggle('ent-complete',pronto);etapa3.classList.toggle('ent-complete',finalizado);
+      progresso.textContent=invalidada?'Confira os dados do serviço antes de continuar.':finalizado?(ultimoEnvio.status==='enviado'?'Encaminhamento concluído.':'Simulação concluída — nenhum e-mail foi enviado.'):pronto?'PDF conferido. Confira o e-mail abaixo e encaminhe à P3.':valido?'PDF selecionado. Confirme abaixo que este é o documento assinado.':'Próximo passo: assine no Gov.br e anexe o PDF assinado.';
+      progresso.classList.toggle('ent-complete',finalizado);
+    }
+    f.addEventListener('change',()=>{check.checked=false;atualizarBotao();atualizarProgresso13();});check.addEventListener('change',()=>{atualizarBotao();atualizarProgresso13();});codigo.addEventListener('input',atualizarBotao);
     const arquivoAcoes=el('div','ent-actions');etapa2.append(arquivoAcoes);const baixarAssinado=btn('Baixar PDF assinado arquivado',async()=>downloadPdf13(await rpc('baixarAssinado13',month,id)),arquivoAcoes);baixarAssinado.hidden=true;bloquearEntrega(baixarAssinado,true);
     function aplicarEnvio13(data){
       if(!dialog.isConnected||invalidada)return;
@@ -449,7 +475,7 @@ function clienteNuvemSIGEP_() {
       codigoLabel.hidden=!real||fim;codigoLabel.style.display=real&&!fim?'block':'none';
       f.disabled=fim;check.disabled=fim;codigo.disabled=fim;
       situacao.textContent=data.erroAnexo||(data.status==='enviado'?'E-mail enviado pelo serviço de e-mail em '+new Date(data.enviadoEm).toLocaleString('pt-BR',{timeZone:'America/Campo_Grande'})+'.':data.status==='simulado'?'Simulação registrada. Nenhum e-mail real enviado.':fim?'Tentativa de envio sem confirmação. Consulte o administrador; não reenvie.':data.anexo?'PDF assinado arquivado. Confira antes de encaminhar.':'Selecione o PDF assinado.');
-      baixarAssinado.hidden=!data.anexo;bloquearEntrega(baixarAssinado,!data.anexo);atualizarBotao();
+      baixarAssinado.hidden=!data.anexo;bloquearEntrega(baixarAssinado,!data.anexo);atualizarBotao();atualizarProgresso13();
     }
     let consultaAtiva13=null;
     async function consultarEnvio13(){
@@ -461,11 +487,11 @@ function clienteNuvemSIGEP_() {
       try{return await consultaAtiva13;}finally{consultaAtiva13=null;}
     }
     const consultaAcoes=el('div','ent-actions');etapa4.append(consultaAcoes);btn('Atualizar situação',consultarEnvio13,consultaAcoes);
-    const done=btn('CIENTE',()=>{if(auto&&!pdfUrl13&&!invalidada)throw Error('O PDF ainda não foi confirmado. Utilize a opção de tentar novamente.');if(pendingClose?.id!==id)reconhecerEntrega13(month,id);dialog.close();},footerRow);dialog.addEventListener('cancel',e=>e.preventDefault());dialog.addEventListener('close',()=>{if(pdfUrl13){const url=pdfUrl13;setTimeout(()=>URL.revokeObjectURL(url),180000);}entregaAtiva13=false;dialog.remove();});
+    const done=btn('Voltar ao sistema',()=>{if(auto&&!pdfUrl13&&!invalidada)throw Error('O PDF ainda não foi confirmado. Utilize a opção de tentar novamente.');if(pendingClose?.id!==id)reconhecerEntrega13(month,id);dialog.close();},footerRow);dialog.addEventListener('cancel',e=>e.preventDefault());dialog.addEventListener('close',()=>{if(pdfUrl13){const url=pdfUrl13;setTimeout(()=>URL.revokeObjectURL(url),180000);}entregaAtiva13=false;dialog.remove();});
     document.body.append(dialog);dialog.showModal();
     // Apenas observar a conclusão local do arquivamento. Não consultar o Drive a cada intervalo.
     let estavaPendente=pendingClose?.id===id;
-    const invalidar=e=>{if(e.detail?.id!==id||e.detail?.month!==month)return;invalidada=true;consultaEnvioSeq++;f.disabled=true;check.disabled=true;codigo.disabled=true;bloquearEntrega(baixarAssinado,true);atualizarBotao();info.textContent=e.detail.motivo+' Não encaminhe este PDF. Encerre novamente após conferir os dados.';situacao.textContent='Encerramento não confirmado.';};
+    const invalidar=e=>{if(e.detail?.id!==id||e.detail?.month!==month)return;invalidada=true;consultaEnvioSeq++;f.disabled=true;check.disabled=true;codigo.disabled=true;bloquearEntrega(baixarAssinado,true);atualizarBotao();info.textContent=e.detail.motivo+' Não encaminhe este PDF. Encerre novamente após conferir os dados.';situacao.textContent='Encerramento não confirmado.';atualizarProgresso13();};
     window.addEventListener('sigep-entrega-invalidada13',invalidar);
     const observar=()=>{
       if(invalidada)return;
@@ -1749,3 +1775,4 @@ function clienteNuvemSIGEP_() {
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
 clienteNuvemSIGEP_();
+
