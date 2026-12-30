@@ -27,11 +27,11 @@ export function validBody(x){
   const counts={cartilha13:0,pdf13:2,envioStatus13:2,anexarAssinado13:4,simularEnvio13:2,encaminharP313:6,baixarAssinado13:2,chaves13PreFrota:0,chaves13Consultar:0,chaves13Operar:1,chaves13Historico:1,sugerirNumero13:2,lerNuvem:0,mesclarNuvem:3,salvarNuvem:2,encerrarNuvem:5,listarRecentes:0,listarMeses:0,buscarHistorico:3,lerHistorico:2,listarLixeira:1,gerirHistorico:8,buscarPreCadastro:1,salvarPreCadastro:1,listarPreCadastros:1,catalogoHistorico:1};
   return !!x && typeof x==="object" && Object.hasOwn(counts,x.method) && Array.isArray(x.args) && (x.args.length===counts[x.method]||x.method==='encerrarNuvem'&&x.args.length===6);
 }
-async function google(env,body){
+async function google(env,body,rawPayload){
   const endpoint=env.SIGEP_SCRIPT_URL,secret=env.SIGEP_GATEWAY_SECRET;
   if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(endpoint||"")||!/^[a-f0-9]{64}$/.test(secret||""))throw Error("Configuração inválida");
-  const ts=Date.now(),nonce=hex(crypto.getRandomValues(new Uint8Array(16))),payload=JSON.stringify(body);
-  if(payload.length>20000000)throw Error("Dados grandes demais");
+  const ts=Date.now(),nonce=hex(crypto.getRandomValues(new Uint8Array(16))),payload=rawPayload??JSON.stringify(body);
+  if(payload.length>(body.method==="anexarAssinado13"?27000000:20000000))throw Error("Dados grandes demais");
   const key=await crypto.subtle.importKey("raw",encoder.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
   const sig=hex(new Uint8Array(await crypto.subtle.sign("HMAC",key,encoder.encode(ts+"."+nonce+"."+payload))));
   let r=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"text/plain;charset=UTF-8"},body:JSON.stringify({ts,nonce,payload,sig}),redirect:"manual",signal:AbortSignal.timeout(55000)});
@@ -104,11 +104,13 @@ export default {
     if(url.pathname!=="/api/sigep")return reply("Não encontrado.",404);
     if(request.method!=="POST"||request.headers.get("Origin")!==ORIGIN||!/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type")||""))return json({ok:false,error:"Requisição não permitida."},403);
     try{
-      const raw=await lerCorpoLimitado(request,20000000);
+      const raw=await lerCorpoLimitado(request,27000000);
       if(raw===null)return json({ok:false,error:"Dados grandes demais."},413);
       const body=JSON.parse(raw);
       if(!validBody(body))return json({ok:false,error:"Operação inválida."},400);
-      const data=await google(env,body);
+      if(raw.length>20000000&&body.method!=='anexarAssinado13')return json({ok:false,error:'Dados grandes demais.'},413);
+      if(body.method==='anexarAssinado13'&&(typeof body.args[2]!=='string'||body.args[2].length>26666668))return json({ok:false,error:'PDF acima do limite de 20 MB.'},413);
+      const data=await google(env,body,raw);
       return json(data,data.ok?200:502);
     }catch{return json({ok:false,error:"Operação não confirmada. O rascunho foi mantido localmente."},502);}
   }
