@@ -1465,16 +1465,52 @@ function pdf13_(month,id){
 function envioResumo13_(a){
  const s=a.state,num=String(s.num||'').replace(/\s*[/_-]\s*\d{4}$/,'')+'/'+String(s.ini||'').slice(0,4);
  const id=[s.respGrad,s.resp,s.respMat].filter(Boolean).join(' '),k=s.chavesResumo||{};
+ const rot=s.rot||[],people=s.people||[],docs=s.docs||[],repasses=(s.repassesRecebidos||[]).filter(p=>!p.resolvida);
+ const atividades=['Atendimento 190 e despacho de ocorrências às VTRs','Planilha de operações vigentes','Planilha de atendimento 190','Planilha diária de área (CPA-6)','Documento de ocorrência de vulto/e-mail CPA-6'];
+ const limpa=v=>String(v??'').trim()||'Não informado';
+ const labels={C:'Cumprida',P:'Pendente',NA:'Não aplicável'};
+ const ingressos=people.filter(x=>!x.herdado),recebidos=docs.filter(x=>!x.herdado);
  const assunto='SIGEP – Encaminhamento da Parte Diária nº '+num+' – '+s.ini+' – '+s.turno+'º turno';
- const corpo=['Chefe da P3,','','Encaminho, para conhecimento e providências pertinentes, a Parte Diária do serviço de Permanência do 5º Batalhão de Polícia Militar, devidamente assinada digitalmente.','','IDENTIFICAÇÃO DO SERVIÇO','Parte Diária nº: '+num,'Período: '+s.ini+' '+s.hi+' a '+s.fim+' '+s.hf,'Turno: '+s.turno+'º turno','Permanência responsável: '+id,'','RESUMO DAS ATIVIDADES','Atividades cumpridas: '+s.rot.filter(x=>x.status==='C').length,'Pessoas que ingressaram: '+s.people.filter(x=>!x.herdado).length,'Saídas não registradas: '+s.people.filter(x=>!x.saida).length,'Documentos recebidos: '+s.docs.filter(x=>!x.herdado).length,'Documentos entregues: '+s.docs.filter(x=>x.situacao==='Entregue').length,'Documentos pendentes: '+s.docs.filter(x=>x.situacao!=='Entregue').length,'Chaves retiradas: '+(k.retiradas?.length||0),'Chaves devolvidas: '+(k.devolucoes?.length||0),'Chaves atualmente retiradas: '+(k.pendentes?.length||0),'Alterações de material: '+(s.mat||'Não informado'),'Alterações de pessoal: '+(s.pes||'Não informado'),'Outras alterações: '+(s.alt||'Não informado'),'Pendências administrativas: '+(s.pendencias||'Não informado'),'','PASSAGEM DE SERVIÇO','Transmitido por: '+id,'Recebido por: '+[s.proxGrad,s.prox,s.proxMat].filter(Boolean).join(' '),'','As demais informações encontram-se detalhadas na Parte Diária anexa.','','Respeitosamente,',[s.respGrad,s.resp].filter(Boolean).join(' '),'Permanência do 5º BPM','','Mensagem gerada automaticamente pelo SIGEP – Sistema Integrado de Gestão da Permanência.'].join('\n');
- return {destinatario:'p3_5bpm@pm.ms.gov.br',assunto,corpo};
+ const corpo=[
+ 'Chefe da P3,','','Encaminho, para conhecimento e providências pertinentes, a Parte Diária do serviço de Permanência do 5º Batalhão de Polícia Militar, para assinatura conferida e encaminhamento conforme o procedimento do SIGEP.','','IDENTIFICAÇÃO DO SERVIÇO',
+ 'Parte Diária nº: '+num,'Período: '+s.ini+' '+s.hi+' a '+s.fim+' '+s.hf,'Turno: '+s.turno+'º turno','Permanência responsável: '+id,
+ '','ROTINA DO SERVIÇO','Atividades cumpridas: '+rot.filter(x=>x.status==='C').length+' de '+rot.length,
+ ...rot.map((r,i)=>(i+1)+'. '+(atividades[i]||'Atividade')+' — '+(labels[r.status]||limpa(r.status))+(r.obs?.trim()?' | '+r.obs.trim():'')+(r.status==='P'&&r.repasse?.rotina?' | Providência: '+r.repasse.rotina:'')),
+ '','PESSOAS E DOCUMENTOS','Pessoas que ingressaram: '+ingressos.length,
+ 'Visitantes: '+ingressos.filter(x=>x.cat==='V').length+' | Prestadores: '+ingressos.filter(x=>x.cat==='PS').length+' | Militares: '+ingressos.filter(x=>x.cat==='PM').length,
+ 'Pessoas ainda na unidade ou sem saída registrada: '+people.filter(x=>!x.saida).length,
+ 'Saídas registradas neste turno: '+people.filter(x=>x.saida&&!x.saidaHerdada).length,
+ 'Documentos recebidos: '+recebidos.length,'Documentos entregues: '+docs.filter(x=>x.situacao==='Entregue').length,'Documentos pendentes de entrega: '+docs.filter(x=>x.situacao!=='Entregue').length,
+ '','CONTROLE DE CHAVES','Retiradas no turno: '+(k.retiradas?.length||0),'Devoluções no turno: '+(k.devolucoes?.length||0),'Chaves atualmente na Permanência: '+(k.disponiveis??'Não informado'),'Chaves atualmente retiradas: '+(k.pendentes?.length||0),
+ '','ALTERAÇÕES E PROVIDÊNCIAS','Material: '+limpa(s.mat),'Pessoal: '+limpa(s.pes),'Outras alterações: '+limpa(s.alt),'Observações: '+limpa(s.observacao),
+ 'Pendências administrativas: '+limpa(s.pendencias),'Providências para o próximo turno: '+limpa(s.providencia),'Pendências anteriores ainda não resolvidas: '+repasses.length,
+ ...repasses.map(p=>'- '+limpa(p.nome)+' | Origem: '+limpa(p.origem)+' | Providência: '+limpa(p.nota)),
+ '','PASSAGEM DE SERVIÇO','Transmitido por: '+id,'Recebido por: '+[s.proxGrad,s.prox,s.proxMat].filter(Boolean).join(' '),'','As demais informações encontram-se detalhadas na Parte Diária anexa.','','Respeitosamente,',[s.respGrad,s.resp].filter(Boolean).join(' '),'Permanência do 5º BPM','','Mensagem gerada automaticamente pelo SIGEP – Sistema Integrado de Gestão da Permanência.'].join('\n');
+ return {destinatario:'p3_5bpm@pm.ms.gov.br',remetente:'bpmcoxim@gmail.com',assunto,corpo};
+}
+function digestPdf13_(blob){return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,pdfBytes13_(blob)));}
+function conferirAnexoEnvio13_(folder,id,status){
+ const f=arquivo_(folder,id+'-assinado.pdf');
+ if(!f||!status?.sha256)throw Error('Anexe o PDF assinado e confirme a conferência.');
+ const blob=f.getBlob();
+ if(digestPdf13_(blob)!==status.sha256)throw Error('O PDF assinado arquivado diverge do anexo confirmado. Solicite conferência administrativa.');
+ const original=arquivo_(folder,id+'-original.pdf');
+ if(!original||digestPdf13_(original.getBlob())===status.sha256)throw Error('PDF original ausente ou anexo idêntico ao original sem assinatura.');
+ return {blob,sha256:status.sha256,tamanho:blob.getBytes().length};
 }
 function lerEnvio13_(folder,id){
  const f=arquivo_(folder,id+'-encaminhamento.json');return f?JSON.parse(f.getBlob().getDataAsString('UTF-8')):{status:'aguardando_assinatura'};
 }
 function envioStatus13_(month,id){
  verificarConta_(false);
- return exclusivo_(()=>{const p=pastas_(),a=parteArquivada13_(p,month,id);return {...lerEnvio13_(a.folder,id),...envioResumo13_(a.entry),modo:'homologacao'};});
+ return exclusivo_(()=>{
+  const p=pastas_(),a=parteArquivada13_(p,month,id),old=lerEnvio13_(a.folder,id),resumo=envioResumo13_(a.entry);
+  let anexo=null,erroAnexo='';
+  if(['assinatura_declarada_conferida','simulado'].includes(old.status)){
+   try{const conf=conferirAnexoEnvio13_(a.folder,id,old);anexo={nome:nomePdf13_(a.entry).replace(/\.pdf$/,' - ASSINADO.pdf'),sha256:conf.sha256,tamanho:conf.tamanho};}catch(e){erroAnexo=e.message;}
+  }
+  return {...old,...resumo,modo:'homologacao',anexo,erroAnexo,podeSimular:old.status==='assinatura_declarada_conferida'&&Boolean(anexo)};
+ });
 }
 function anexarAssinado13_(month,id,base64,confirmacao){
  verificarConta_(false);
@@ -1484,12 +1520,11 @@ function anexarAssinado13_(month,id,base64,confirmacao){
   const p=pastas_(),a=parteArquivada13_(p,month,id),old=lerEnvio13_(a.folder,id);
   if(old.status==='simulado')throw Error('Encaminhamento já simulado.');
   const original=arquivo_(a.folder,id+'-original.pdf');if(!original)throw Error('Gere primeiro o PDF original.');
-  const hash=b=>Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b.getBytes()));
-  if(hash(original.getBlob())===hash(blob))throw Error('O PDF é idêntico ao original sem assinatura.');
-  const digest=hash(blob),name=id+'-assinado.pdf';
+  if(digestPdf13_(original.getBlob())===digestPdf13_(blob))throw Error('O PDF é idêntico ao original sem assinatura.');
+  const digest=digestPdf13_(blob),name=id+'-assinado.pdf';
   gravarImutavel_(a.folder,name,blob);
   gravarImutavel_(pastaMes_(pasta_(p[3],'Historico PDF'),month,true),name,blob);
-  const out={status:'assinatura_declarada_conferida',em:new Date().toISOString(),sha256:digest,verificacao:'Declarada pelo operador; o SIGEP não realiza validação criptográfica.'};
+  const out={status:'assinatura_declarada_conferida',em:old.sha256===digest&&old.em?old.em:new Date().toISOString(),sha256:digest,verificacao:'Declarada pelo operador; o SIGEP não realiza validação criptográfica.'};
   json_(a.folder,id+'-encaminhamento.json',out);return out;
  });
 }
@@ -1502,9 +1537,16 @@ function simularEnvio13_(month,id){
  return exclusivo_(()=>{
   const p=pastas_(),a=parteArquivada13_(p,month,id),old=lerEnvio13_(a.folder,id);
   if(old.status==='simulado')return old;
-  if(old.status!=='assinatura_declarada_conferida'||!arquivo_(a.folder,id+'-assinado.pdf'))throw Error('Anexe o PDF assinado e confira a assinatura antes de simular.');
-  // Nunca acionar MailApp no ambiente TESTE SIGEP 13.
-  const out={...old,status:'simulado',simuladoEm:new Date().toISOString(),destino:'p3_5bpm@pm.ms.gov.br',mensagem:'Simulação registrada. Nenhum e-mail foi enviado.'};
-  json_(a.folder,id+'-encaminhamento.json',out);return out;
+  if(old.status!=='assinatura_declarada_conferida')throw Error('Anexe o PDF assinado e confira a assinatura antes de simular.');
+  const conf=conferirAnexoEnvio13_(a.folder,id,old),resumo=envioResumo13_(a.entry);
+  // Nenhum e-mail real é enviado na homologação. Registro imutável do conteúdo e anexo.
+  const out={...old,status:'simulado',simuladoEm:new Date().toISOString(),destino:resumo.destinatario,remetente:resumo.remetente,assunto:resumo.assunto,corpo:resumo.corpo,anexo:{nome:nomePdf13_(a.entry).replace(/\.pdf$/,' - ASSINADO.pdf'),sha256:conf.sha256,tamanho:conf.tamanho},mensagem:'Simulação registrada. Nenhum e-mail foi enviado.'};
+  const nome=id+'-simulacao-p3.json',prev=arquivo_(a.folder,nome);
+  // Reutilizar o registro se a tentativa anterior parou antes de atualizar o status.
+  const final=prev?JSON.parse(prev.getBlob().getDataAsString('UTF-8')):out;
+  if(final.status!=='simulado'||final.anexo?.sha256!==conf.sha256||final.destino!==resumo.destinatario)throw Error('Registro de simulação inconsistente. Solicite conferência administrativa.');
+  gravarImutavel_(a.folder,nome,Utilities.newBlob(JSON.stringify(final),'application/json',nome));
+  gravarImutavel_(pastaMes_(pasta_(p[3],'Historico PDF'),month,true),nome,Utilities.newBlob(JSON.stringify(final),'application/json',nome));
+  json_(a.folder,id+'-encaminhamento.json',final);return final;
  });
 }
