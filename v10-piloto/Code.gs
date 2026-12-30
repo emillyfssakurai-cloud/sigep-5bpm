@@ -438,11 +438,11 @@ function backupDiarioSIGEP_() {
     const atual = lerEstado_(p[0]);
     if (!atual.snapshot) { console.log('Ainda não há serviço sincronizado.'); return; }
     const dia = Utilities.formatDate(new Date(),'America/Campo_Grande','yyyy-MM-dd');
-    const g=lerGestao_(p[1]),props=PropertiesService.getScriptProperties(),marca=atual.revision+':'+g.revision;
+    const g=lerGestao_(p[1]),props=PropertiesService.getScriptProperties(),chaves=chaves13Ler_(p[0]),pre=lerPreCadastros_(p[0]),marca=atual.revision+':'+g.revision+':'+chaves.revision+':'+pre.revision;
     const anterior=props.getProperty('SIGEP_BACKUP_INCREMENTAL_FILE');
     if(props.getProperty('SIGEP_BACKUP_INCREMENTAL_REV')===marca&&anterior&&arquivo_(p[3],anterior)){console.log('Backup diário: nenhuma alteração nova.');return;}
-    const nome = 'backup-'+dia+'-r'+atual.revision+(g.revision?'-g'+g.revision:'')+'.json';
-    gravarImutavel_(p[3],nome,Utilities.newBlob(JSON.stringify({...atual,gestao:g}),'application/json',nome));
+    const nome = 'backup-'+dia+'-r'+atual.revision+(g.revision?'-g'+g.revision:'')+'-k'+chaves.revision+'-p'+pre.revision+'.json';
+    gravarImutavel_(p[3],nome,Utilities.newBlob(JSON.stringify({...atual,gestao:g,chaves,preCadastro:pre}),'application/json',nome));
     props.setProperty('SIGEP_BACKUP_INCREMENTAL_REV',marca);props.setProperty('SIGEP_BACKUP_INCREMENTAL_FILE',nome);
     console.log('Backup confirmado: '+nome);
   });
@@ -528,6 +528,12 @@ function doPost(e) {
       case 'salvarPreCadastro': if(a.length!==1)throw Error('Argumentos inválidos.');result=salvarPreCadastro_(...a);break;
       case 'chaves13Consultar': if(a.length!==0)throw Error('Argumentos inválidos.');result=chaves13Consultar_();break;
       case 'chaves13Operar': if(a.length!==1)throw Error('Argumentos inválidos.');result=chaves13Operar_(a[0]);break;
+      case 'cartilha13': if(a.length!==0)throw Error('Argumentos inválidos.');result=cartilha13_();break;
+      case 'pdf13': if(a.length!==2)throw Error('Argumentos inválidos.');result=pdf13_(...a);break;
+      case 'envioStatus13': if(a.length!==2)throw Error('Argumentos inválidos.');result=envioStatus13_(...a);break;
+      case 'anexarAssinado13': if(a.length!==4)throw Error('Argumentos inválidos.');result=anexarAssinado13_(...a);break;
+      case 'simularEnvio13': if(a.length!==2)throw Error('Argumentos inválidos.');result=simularEnvio13_(...a);break;
+      case 'baixarAssinado13': if(a.length!==2)throw Error('Argumentos inválidos.');result=baixarAssinado13_(...a);break;
       case 'sugerirNumero13': if(a.length!==2)throw Error('Argumentos inválidos.');result=sugerirNumero13_(...a);break;
       case 'lerNuvem': if(a.length!==0)throw new Error('Argumentos inválidos.');result=lerNuvem_();break;
       case 'mesclarNuvem': if(a.length!==3)throw new Error('Argumentos inválidos.');result=mesclarNuvem_(...a);break;
@@ -819,6 +825,7 @@ function backupMensalSIGEP_(){
         const startedAt=new Date().toISOString();
         json_(estado,ESTADO_ARQ,atual);
         const pre=arquivo_(p[0],SIGEP_PRE_ARQ);if(pre)json_(estado,SIGEP_PRE_ARQ,lerPreCadastros_(p[0]));
+        json_(estado,'chaves-v13.json',chaves13Ler_(p[0]));
         json_(hist,'gestao.json',lerGestao_(p[1]));
         const recent=arquivo_(p[1],'recentes.json');if(recent)json_(hist,'recentes.json',JSON.parse(recent.getBlob().getDataAsString('UTF-8')));
         const data={version:1,month,startedAt,complete:false,copied:0,derivedSkipped:0,
@@ -901,16 +908,13 @@ function limpezaSIGEP_(){
 const SIGEP_PRE_ARQ='pre-cadastros-ficticios.json';
 function preNorm_(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim().replace(/\s+/g,' ');}
 function preCadastroDemo_(x){
-  if(!x||typeof x!=='object')throw Error('Pré-cadastro inválido.');
-  const nome=String(x.nome||'').trim().replace(/\s+/g,' '),doc=preNorm_(x.doc),cat=String(x.cat||''),grad=String(x.grad||'').trim();
-  const nomeSimulado=/^[\p{L}][\p{L} .'’-]{1,99}$/u.test(nome)&&/\p{L}/u.test(nome.slice(1));
-  const idSimulado=/^\d{3}$/.test(doc)&&doc!=='000';
-  const legado=/^(TESTE|EXEMPLO)\s+[\p{L}0-9 -]{1,80}$/iu.test(nome)&&/^(TESTE|EXEMPLO)-[A-Z0-9-]{1,32}$/.test(doc);
-  if(nome.length>100||!(nomeSimulado&&idSimulado||legado))throw Error('Informe um nome inventado e um identificador de simulação de 001 a 999.');
-  if(!['V','PS','PM'].includes(cat))throw Error('Categoria inválida.');
-  const rank=cat==='PM'?grad:'';
-  if(cat==='PM'&&!/^(Cel|Ten Cel|TC|Maj|Cap|1º Ten|2º Ten|Asp Of|Asp|Cad|Subten|1º Sgt|2º Sgt|3º Sgt|Cb|Sd|Al Sd|Al Cb|Al Sgt|Al Of) PM$/i.test(rank))throw Error('Graduação inválida para o pré-cadastro fictício.');
-  return {nome,doc,cat,grad:rank};
+ if(!x||typeof x!=='object')throw Error('Pré-cadastro inválido.');
+ const nome=String(x.nome||'').trim().replace(/\s+/g,' '),doc=preNorm_(x.doc),cat=String(x.cat||''),grad=String(x.grad||'').trim();
+ if(nome.length<2||nome.length>150||!/\p{L}/u.test(nome)||/[\u0000-\u001f]/.test(nome)||!doc||doc.length>80||/[\u0000-\u001f]/.test(doc))throw Error('Informe nome e documento válidos. Utilize apenas dados fictícios nesta homologação.');
+ if(!['V','PS','PM'].includes(cat))throw Error('Categoria inválida.');
+ const rank=cat==='PM'?grad:'';
+ if(rank&&!/^(Cel|Ten Cel|TC|Maj|Cap|1º Ten|2º Ten|Asp Of|Asp|Cad|Subten|1º Sgt|2º Sgt|3º Sgt|Cb|Sd|Al Sd|Al Cb|Al Sgt|Al Of) PM$/i.test(rank))throw Error('Graduação inválida.');
+ return {nome,doc,cat,grad:rank};
 }
 function lerPreCadastros_(p){
   const f=arquivo_(p,SIGEP_PRE_ARQ);
@@ -1075,5 +1079,100 @@ function chaves13Operar_(op){
   const r=chaves13Aplicar_(b,op,{actor,serviceId:op.serviceId,now:now.toISOString(),year:Utilities.formatDate(now,'America/Campo_Grande','yyyy')});
   if(r.changed)json_(p[0],'chaves-v13.json',b);
   return {...r.result,saved:true,revision:b.revision};
+ });
+}
+
+
+// Apoio e fluxo de assinatura da versão 13. Homologação: nenhum e-mail real é enviado.
+function pdfBytes13_(blob){
+ const bytes=blob.getBytes();
+ if(bytes.length<8||bytes.length>8*1024*1024||String.fromCharCode(...bytes.slice(0,5).map(b=>(b+256)%256))!=='%PDF-')throw Error('Arquivo PDF inválido ou acima de 8 MB.');
+ return bytes;
+}
+function pdfResposta13_(blob,name){const bytes=pdfBytes13_(blob);return {nome:name,base64:Utilities.base64Encode(bytes),size:bytes.length};}
+function cartilha13_(){
+ verificarConta_(false);
+ const id=PropertiesService.getScriptProperties().getProperty('SIGEP_CARTILHA_FILE_ID');
+ if(!id)throw Error('Cartilha do COPOM ainda não disponibilizada pelo administrador.');
+ const raiz=raizTeste_(),f=DriveApp.getFileById(id),parents=f.getParents();
+ if(!parents.hasNext()||parents.next().getId()!==raiz.getId()||parents.hasNext()||f.isTrashed()||f.getMimeType()!=='application/pdf')throw Error('A Cartilha deve ser um PDF dentro da raiz autorizada.');
+ return pdfResposta13_(f.getBlob(),'Cartilha do COPOM.pdf');
+}
+function parteArquivada13_(p,month,id){
+ mesValido_(month);chaves13Id_(id);
+ const folder=pastaMes_(p[1],month,false);
+ if(!folder||!lerIndice_(folder).some(r=>r.id===id))throw Error('Parte Diária não localizada.');
+ const f=arquivo_(folder,id+'.json');if(!f)throw Error('Original não localizado.');
+ const original=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+ if(original.id!==id||mesRegistro_(original)!==month)throw Error('Registro inconsistente.');
+ const gestao=itemGestao_(lerGestao_(p[1]),id);
+ if(gestao&&(gestao.status!=='ativo'||gestao.currentFile))throw Error('Parte cancelada, reaberta ou retificada. O fluxo de assinatura desta versão requer tratamento administrativo.');
+ return {folder,entry:original};
+}
+function nomePdf13_(entry){const a=entry.state;return 'Parte Diaria '+String(a.num||'').replace(/[^0-9]/g,'').slice(0,12)+'-'+String(a.ini||'').slice(0,4)+' - '+String(a.ini||'')+' a '+String(a.fim||'')+'.pdf';}
+function pdf13_(month,id){
+ verificarConta_(false);
+ return exclusivo_(()=>{
+  const p=pastas_(),a=parteArquivada13_(p,month,id),name=nomePdf13_(a.entry),saved=arquivo_(a.folder,id+'-original.pdf');
+  if(saved)return pdfResposta13_(saved.getBlob(),name);
+  const words=pastaMes_(p[2],month,false);if(!words)throw Error('Word arquivado não localizado.');
+  const it=words.getFiles();let word=null;
+  while(it.hasNext()){const f=it.next();if(f.getName().endsWith(' - '+id+'.docx')){if(word)throw Error('Word duplicado.');word=f;}}
+  if(!word)throw Error('Word arquivado não localizado.');
+  if(typeof Drive==='undefined'||!Drive.Files)throw Error('Ative o serviço avançado do Drive para gerar PDF automaticamente.');
+  const temp=Drive.Files.create({name:'SIGEP conversao '+id,mimeType:'application/vnd.google-apps.document',parents:[a.folder.getId()]},word.getBlob(),{fields:'id'});
+  let blob;
+  try{blob=DriveApp.getFileById(temp.id).getAs('application/pdf');pdfBytes13_(blob);}
+  finally{DriveApp.getFileById(temp.id).setTrashed(true);}
+  gravarImutavel_(a.folder,id+'-original.pdf',blob);
+  const backup=pastaMes_(pasta_(p[3],'Historico PDF'),month,true);
+  gravarImutavel_(backup,id+'-original.pdf',blob);
+  return pdfResposta13_(blob,name);
+ });
+}
+function envioResumo13_(a){
+ const s=a.state,num=String(s.num||'').replace(/\s*[/_-]\s*\d{4}$/,'')+'/'+String(s.ini||'').slice(0,4);
+ const id=[s.respGrad,s.resp,s.respMat].filter(Boolean).join(' '),k=s.chavesResumo||{};
+ const assunto='SIGEP – Encaminhamento da Parte Diária nº '+num+' – '+s.ini+' – '+s.turno+'º turno';
+ const corpo=['Chefe da P3,','','Encaminho, para conhecimento e providências pertinentes, a Parte Diária do serviço de Permanência do 5º Batalhão de Polícia Militar, devidamente assinada digitalmente.','','IDENTIFICAÇÃO DO SERVIÇO','Parte Diária nº: '+num,'Período: '+s.ini+' '+s.hi+' a '+s.fim+' '+s.hf,'Turno: '+s.turno+'º turno','Permanência responsável: '+id,'','RESUMO DAS ATIVIDADES','Atividades cumpridas: '+s.rot.filter(x=>x.status==='C').length,'Pessoas que ingressaram: '+s.people.filter(x=>!x.herdado).length,'Saídas não registradas: '+s.people.filter(x=>!x.saida).length,'Documentos recebidos: '+s.docs.filter(x=>!x.herdado).length,'Documentos entregues: '+s.docs.filter(x=>x.situacao==='Entregue').length,'Documentos pendentes: '+s.docs.filter(x=>x.situacao!=='Entregue').length,'Chaves retiradas: '+(k.retiradas?.length||0),'Chaves devolvidas: '+(k.devolucoes?.length||0),'Chaves pendentes: '+(k.pendentes?.length||0),'Alterações de material: '+(s.mat||'Não informado'),'Alterações de pessoal: '+(s.pes||'Não informado'),'Outras alterações: '+(s.alt||'Não informado'),'Pendências administrativas: '+(s.pendencias||'Não informado'),'','PASSAGEM DE SERVIÇO','Transmitido por: '+id,'Recebido por: '+[s.proxGrad,s.prox,s.proxMat].filter(Boolean).join(' '),'','As demais informações encontram-se detalhadas na Parte Diária anexa.','','Respeitosamente,',[s.respGrad,s.resp].filter(Boolean).join(' '),'Permanência do 5º BPM','','Mensagem gerada automaticamente pelo SIGEP – Sistema Integrado de Gestão da Permanência.'].join('\n');
+ return {destinatario:'p3_5bpm@pm.ms.gov.br',assunto,corpo};
+}
+function lerEnvio13_(folder,id){
+ const f=arquivo_(folder,id+'-encaminhamento.json');return f?JSON.parse(f.getBlob().getDataAsString('UTF-8')):{status:'aguardando_assinatura'};
+}
+function envioStatus13_(month,id){
+ verificarConta_(false);
+ return exclusivo_(()=>{const p=pastas_(),a=parteArquivada13_(p,month,id);return {...lerEnvio13_(a.folder,id),...envioResumo13_(a.entry),modo:'homologacao'};});
+}
+function anexarAssinado13_(month,id,base64,confirmacao){
+ verificarConta_(false);
+ if(confirmacao!==true||typeof base64!=='string'||base64.length>11500000)throw Error('Confirme a conferência da assinatura e selecione o PDF.');
+ const blob=Utilities.newBlob(Utilities.base64Decode(base64),'application/pdf');pdfBytes13_(blob);
+ return exclusivo_(()=>{
+  const p=pastas_(),a=parteArquivada13_(p,month,id),old=lerEnvio13_(a.folder,id);
+  if(old.status==='simulado')throw Error('Encaminhamento já simulado.');
+  const original=arquivo_(a.folder,id+'-original.pdf');if(!original)throw Error('Gere primeiro o PDF original.');
+  const hash=b=>Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b.getBytes()));
+  if(hash(original.getBlob())===hash(blob))throw Error('O PDF é idêntico ao original sem assinatura.');
+  const digest=hash(blob),name=id+'-assinado.pdf';
+  gravarImutavel_(a.folder,name,blob);
+  gravarImutavel_(pastaMes_(pasta_(p[3],'Historico PDF'),month,true),name,blob);
+  const out={status:'assinatura_declarada_conferida',em:new Date().toISOString(),sha256:digest,verificacao:'Declarada pelo operador; o SIGEP não realiza validação criptográfica.'};
+  json_(a.folder,id+'-encaminhamento.json',out);return out;
+ });
+}
+function baixarAssinado13_(month,id){
+ verificarConta_(false);
+ return exclusivo_(()=>{const p=pastas_(),a=parteArquivada13_(p,month,id),f=arquivo_(a.folder,id+'-assinado.pdf');if(!f)throw Error('PDF assinado não anexado.');return pdfResposta13_(f.getBlob(),nomePdf13_(a.entry).replace(/\.pdf$/,' - ASSINADO.pdf'));});
+}
+function simularEnvio13_(month,id){
+ verificarConta_(false);
+ return exclusivo_(()=>{
+  const p=pastas_(),a=parteArquivada13_(p,month,id),old=lerEnvio13_(a.folder,id);
+  if(old.status==='simulado')return old;
+  if(old.status!=='assinatura_declarada_conferida'||!arquivo_(a.folder,id+'-assinado.pdf'))throw Error('Anexe o PDF assinado e confira a assinatura antes de simular.');
+  // Nunca acionar MailApp no ambiente TESTE SIGEP 13.
+  const out={...old,status:'simulado',simuladoEm:new Date().toISOString(),destino:'p3_5bpm@pm.ms.gov.br',mensagem:'Simulação registrada. Nenhum e-mail foi enviado.'};
+  json_(a.folder,id+'-encaminhamento.json',out);return out;
  });
 }
