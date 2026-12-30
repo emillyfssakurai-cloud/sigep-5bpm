@@ -21,7 +21,7 @@ function testarArquivoMensal(source){
   const env={CacheService:{getScriptCache:()=>cache},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},Session:{getEffectiveUser:()=>({getEmail:()=>'teste@example.invalid'}),getActiveUser:()=>({getEmail:()=>'teste@example.invalid'})},DriveApp:{getFolderById:id=>folders.get(id),continueFileIterator:token=>iter(continuations.get(token)||[])},LockService:{getScriptLock:()=>({waitLock:()=>{if(locked)throw Error('lock ocupado');locked=true},releaseLock:()=>{locked=false}})},Utilities:{newBlob:blob,base64Decode:s=>s.split(',').map(Number),base64Encode:x=>JSON.stringify(x),computeDigest:(_a,b)=>b,DigestAlgorithm:{SHA_256:'simulado'},formatDate:(d,z,f)=>f==='yyyy-MM'?d.toISOString().slice(0,7):f==='yyyy'?d.toISOString().slice(0,4):calendarDay,getUuid:()=>String(++seq)},ScriptApp:{getProjectTriggers:()=>triggers.slice(),deleteTrigger:t=>{const i=triggers.indexOf(t);if(i>=0)triggers.splice(i,1)},WeekDay:{SUNDAY:'SUNDAY'},newTrigger:name=>{const item={getHandlerFunction:()=>name};const b={timeBased:()=>b,everyDays:n=>{item.days=n;return b},atHour:h=>{item.hour=h;return b},inTimezone:z=>{item.zone=z;return b},onWeekDay:d=>{item.weekday=d;return b},create:()=>{triggers.push(item);return item}};return b}},console:{log:()=>{}}};
   const api=new Function(...Object.keys(env),source+'\nreturn {chaves13Ler_,chaves13Resumo_,sigepEpoch_,configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_,listarRecentes_,reconstruirRecentesSIGEP,limparCacheHistoricoSIGEP,consultarCacheHistorico_,mesclarNuvem_,gerirHistorico_,listarLixeira_,lerGestao_,pastaGestao_,backupMensalSIGEP_,limpezaSIGEP_,ativarBackupsSIGEP12,sigepNormalize_,salvarPreCadastro_,buscarPreCadastro_,lerPreCadastros_,listarPreCadastros_,catalogoHistorico_};')(...Object.values(env));
   const encerrar=api.encerrarNuvem_;
-  api.encerrarNuvem_=(snapshot,rev,id,nome,word)=>{
+  api.encerrarNuvem_=(snapshot,rev,id,nome,word,pdf)=>{
     const n=api.lerEstado_(api.pastas_()[0]);
     const entry=snapshot.history[0],bank=api.chaves13Ler_(api.pastas_()[0]);
     // Preparação equivalente à interface atual, sem substituir as validações do servidor.
@@ -30,7 +30,7 @@ function testarArquivoMensal(source){
       entry.state.chavesResumo=api.chaves13Resumo_(bank,api.sigepEpoch_(n.snapshot||{}));
     }
     snapshot.serviceId=id;
-    return encerrar(snapshot,rev,id,nome,word);
+    return encerrar(snapshot,rev,id,nome,word,pdf);
   };
   api.configurarSIGEP();const p=api.pastas_();
   const state=(date,num,resp='Militar Fictício')=>({ini:date,fim:date,num:String(num),turno:'1',resp,respGrad:'Sd PM',respMat:'000'+num,people:[],docs:[],rot:[],observacao:'FICTÍCIO'});
@@ -323,6 +323,18 @@ function testarArquivoMensal(source){
     api.encerrarNuvem_(snap(state('',0),[e]),n.revision,e.id,'Parte.docx','80,75,3,4,1');
     const archived=api.lerHistorico_('2027-04',e.id);
     assert(archived.id===e.id&&archived.state.ini===''&&archived.state.num===''&&archived.state.resp===''&&archived.rascunhosNaoRegistrados.Pessoas[0].pn==='Pessoa fictícia incompleta','Dados ausentes ou rascunhos alterados');
+  });
+  run('PDF local original e backup preservam os mesmos bytes',()=>{
+    const e=entry('2027-04-06',1000),n=api.lerNuvem_(),pdf='37,80,68,70,45,49,46,55,10';
+    const next=snap(state('',0),[e]);
+    api.encerrarNuvem_(next,n.revision,e.id,'Parte.docx','80,75,3,4,1',pdf);
+    const f=api.arquivo_(api.pastaMes_(p[1],'2027-04',false),e.id+'-original.pdf');
+    assert(f&&f.getBlob().getBytes().join(',')===pdf,'PDF original diferente');
+    const dir=p[3].getFoldersByName('Historico PDF').next(),backup=api.arquivo_(api.pastaMes_(dir,'2027-04',false),e.id+'-original.pdf');
+    assert(backup&&backup.getBlob().getBytes().join(',')===pdf,'Backup diferente');
+    api.encerrarNuvem_(next,n.revision,e.id,'Parte.docx','80,75,3,4,1',pdf);
+    let rejected=false;try{api.encerrarNuvem_(next,n.revision,e.id,'Parte.docx','80,75,3,4,1',pdf+',65')}catch(_){rejected=true}
+    assert(rejected,'PDF arquivado substituído');
   });
   return report;
 }
