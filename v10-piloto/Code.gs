@@ -859,7 +859,10 @@ function preNorm_(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u03
 function preCadastroDemo_(x){
   if(!x||typeof x!=='object')throw Error('Pré-cadastro inválido.');
   const nome=String(x.nome||'').trim().replace(/\s+/g,' '),doc=preNorm_(x.doc),cat=String(x.cat||''),grad=String(x.grad||'').trim();
-  if(nome.length>100||! /^(TESTE|EXEMPLO)\s+[\p{L}0-9 -]{1,80}$/iu.test(nome)||!/^(TESTE|EXEMPLO)-[A-Z0-9-]{1,32}$/.test(doc))throw Error('Utilize somente nome e documento fictícios, como TESTE Pessoa A e TESTE-001.');
+  const nomeSimulado=/^[\p{L}][\p{L} .'’-]{1,99}$/u.test(nome)&&/\p{L}/u.test(nome.slice(1));
+  const idSimulado=/^\d{3}$/.test(doc)&&doc!=='000';
+  const legado=/^(TESTE|EXEMPLO)\s+[\p{L}0-9 -]{1,80}$/iu.test(nome)&&/^(TESTE|EXEMPLO)-[A-Z0-9-]{1,32}$/.test(doc);
+  if(nome.length>100||!(nomeSimulado&&idSimulado||legado))throw Error('Informe um nome inventado e um identificador de simulação de 001 a 999.');
   if(!['V','PS','PM'].includes(cat))throw Error('Categoria inválida.');
   const rank=cat==='PM'?grad:'';
   if(cat==='PM'&&!/^(Cel|Ten Cel|TC|Maj|Cap|1º Ten|2º Ten|Asp Of|Asp|Cad|Subten|1º Sgt|2º Sgt|3º Sgt|Cb|Sd|Al Sd|Al Cb|Al Sgt|Al Of) PM$/i.test(rank))throw Error('Graduação inválida para o pré-cadastro fictício.');
