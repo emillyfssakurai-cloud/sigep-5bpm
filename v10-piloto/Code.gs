@@ -1155,9 +1155,12 @@ function chaves13Aplicar_(b,op,ctx){
   result={id};
  }else if(tipo==='retirar'){
   const id=chaves13Id_(op.viaturaId),v=byId(id);
-  if(!v?.ativo||v.condicao!=='Disponível'||aberto(id))throw Error('Chave não disponível ou ainda não conferida.');
-  const militar=chaves13Militar_(op.militar),finalidade=chaves13Texto_(op.finalidade,300,true),obs=chaves13Texto_(op.obs,1000);
-  const protocol={id:opId,viaturaId:id,veiculo:{prefixo:v.prefixo,placa:v.placa,secao:v.secao,unidade:v.unidade,modelo:v.modelo},retirada:{em:chaves13Momento_(op,ctx),confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,militar,finalidade,obs},devolucao:null};
+  const inicial=op.localizacaoInicial===true;
+  if(!v?.ativo||aberto(id)||(!inicial&&v.condicao!=='Disponível')||(inicial&&v.condicao==='Disponível'))throw Error('Situação da chave mudou. Atualize a consulta.');
+  const simples=Object.prototype.hasOwnProperty.call(op,'nome')||Object.prototype.hasOwnProperty.call(op,'setor');
+  if(inicial&&!simples)throw Error('Informe nome e setor da localização inicial.');
+  const militar=simples?{nome:chaves13Texto_(op.nome,120,true),matricula:'',graduacao:''}:chaves13Militar_(op.militar),setor=simples?chaves13Texto_(op.setor,120,true):'',finalidade=simples?'':chaves13Texto_(op.finalidade,300,true),obs=simples?'':chaves13Texto_(op.obs,1000);
+  const protocol={id:opId,viaturaId:id,veiculo:{prefixo:v.prefixo,placa:v.placa,secao:v.secao,unidade:v.unidade,modelo:v.modelo},retirada:{em:chaves13Momento_(op,ctx),confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,militar,finalidade,obs,...(simples?{setor,localizacaoInicial:inicial}:{})},devolucao:null};
   b.protocolos.push(protocol);result={id:protocol.id};
  }else if(tipo==='devolver'){
   const id=chaves13Id_(op.protocoloId),p=b.protocolos.find(r=>r.id===id);
@@ -1342,8 +1345,8 @@ function conferirBackupChavesSIGEP13(nome){
 }
 function chaves13Ordem_(a,b){return String(b.em).localeCompare(String(a.em))||b.id.localeCompare(a.id);}
 function chaves13Linhas_(p){
- const m=p.retirada.militar,rows=[{id:p.id+':r',tipo:'Retirada',em:p.retirada.em,veiculo:p.veiculo,militar:m,retiradaEm:p.retirada.em}];
- if(p.devolucao)rows.push({id:p.id+':d',tipo:'Devolução',em:p.devolucao.em,veiculo:p.veiculo,militar:m,retiradaEm:p.retirada.em});
+ const m=p.retirada.militar,extra=p.retirada.setor?{setor:p.retirada.setor,localizacaoInicial:!!p.retirada.localizacaoInicial}: {},rows=[{id:p.id+':r',tipo:'Retirada',em:p.retirada.em,veiculo:p.veiculo,militar:m,retiradaEm:p.retirada.em,...extra}];
+ if(p.devolucao)rows.push({id:p.id+':d',tipo:'Devolução',em:p.devolucao.em,veiculo:p.veiculo,militar:m,retiradaEm:p.retirada.em,...extra});
  return rows;
 }
 function chaves13Movimentos_(b){return b.protocolos.flatMap(chaves13Linhas_).sort(chaves13Ordem_);}
@@ -1419,7 +1422,7 @@ function chaves13Pagina_(b,f,lerLinhas=null){
  for(const m of lerLinhas?lerLinhas(ano,mes):chaves13Movimentos_(b)){
   if(tipo&&m.tipo!==tipo)continue;
   if(!lerLinhas&&(ano||mes)){const d=chaves13Mes_(m.em);if(ano&&d.slice(0,4)!==ano||mes&&d.slice(5,7)!==mes)continue;}
-  const hay=chaves13BuscaNorm_([m.veiculo.prefixo,m.veiculo.placa,m.veiculo.modelo,m.veiculo.secao,m.veiculo.unidade,m.militar?.nome,m.militar?.matricula,m.militar?.graduacao].join(' '));
+  const hay=chaves13BuscaNorm_([m.veiculo.prefixo,m.veiculo.placa,m.veiculo.modelo,m.veiculo.secao,m.veiculo.unidade,m.militar?.nome,m.militar?.matricula,m.militar?.graduacao,m.setor].join(' '));
   if(!tokens.every(t=>hay.includes(t)))continue;
   if(count++<offset)continue;
   rows.push(m);if(rows.length===51)break;
