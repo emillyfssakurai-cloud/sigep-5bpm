@@ -524,6 +524,8 @@ function doPost(e) {
       case 'listarPreCadastros': if(a.length!==1)throw Error('Argumentos inválidos.');result=listarPreCadastros_(...a);break;
       case 'buscarPreCadastro': if(a.length!==1)throw Error('Argumentos inválidos.');result=buscarPreCadastro_(...a);break;
       case 'salvarPreCadastro': if(a.length!==1)throw Error('Argumentos inválidos.');result=salvarPreCadastro_(...a);break;
+      case 'chaves13Consultar': if(a.length!==0)throw Error('Argumentos inválidos.');result=chaves13Consultar_();break;
+      case 'chaves13Operar': if(a.length!==1)throw Error('Argumentos inválidos.');result=chaves13Operar_(a[0]);break;
       case 'sugerirNumero13': if(a.length!==2)throw Error('Argumentos inválidos.');result=sugerirNumero13_(...a);break;
       case 'lerNuvem': if(a.length!==0)throw new Error('Argumentos inválidos.');result=lerNuvem_();break;
       case 'mesclarNuvem': if(a.length!==3)throw new Error('Argumentos inválidos.');result=mesclarNuvem_(...a);break;
@@ -976,4 +978,100 @@ function catalogoHistorico_(known){
     if(JSON.stringify(data).length>4000000)throw Error('Catálogo grande demais para o cache local. A consulta por mês continua disponível no Drive.');
     return data;
   });
+}
+
+
+// SIGEP 13 — núcleo de chaves. Ambiente de homologação: somente dados fictícios.
+// As operações de retirada/devolução são confirmadas sob o mesmo lock do serviço.
+function chaves13Vazio_(){return {version:1,revision:0,viaturas:[],protocolos:[],auditoria:[]};}
+function chaves13Texto_(v,max,required=false){
+ const t=String(v??'').trim();if(t.length>max||required&&!t||/[\u0000-\u001f]/.test(t))throw Error('Campo inválido. Confira a identificação.');return t;
+}
+function chaves13Id_(v){const t=String(v||'');if(!/^[a-zA-Z0-9-]{8,100}$/.test(t))throw Error('Identificador inválido.');return t;}
+function chaves13Placa_(v){return chaves13Texto_(v,20,true).toUpperCase().replace(/[\s-]/g,'');}
+function chaves13Viatura_(x){
+ const vinculo=chaves13Texto_(x.vinculo,10,true);
+ if(!['bpm','outra'].includes(vinculo))throw Error('Informe a vinculação da viatura.');
+ const placa=chaves13Placa_(x.placa);
+ if(!/^[A-Z0-9]{3,12}$/.test(placa))throw Error('Placa inválida.');
+ return {id:chaves13Id_(x.id),prefixo:chaves13Texto_(x.prefixo,50,true).toUpperCase(),placa,modelo:chaves13Texto_(x.modelo,100,true),secao:chaves13Texto_(x.secao,100,true),vinculo,unidade:vinculo==='bpm'?'5º BPM':chaves13Texto_(x.unidade,120,true),motivo:vinculo==='outra'?chaves13Texto_(x.motivo,200):'',guarda:chaves13Texto_(x.guarda,120,true),obs:chaves13Texto_(x.obs,1000)};
+}
+function chaves13Militar_(x){
+ return {nome:chaves13Texto_(x?.nome,120,true),matricula:chaves13Texto_(x?.matricula,40,true),graduacao:chaves13Texto_(x?.graduacao,40,true)};
+}
+function chaves13Validar_(b){
+ if(b?.version!==1||!Number.isSafeInteger(b.revision)||b.revision<0||!['viaturas','protocolos','auditoria'].every(k=>Array.isArray(b[k])))throw Error('Banco de chaves inválido. Preserve o arquivo.');
+ if(new Set(b.viaturas.map(v=>v.id)).size!==b.viaturas.length||new Set(b.protocolos.map(p=>p.id)).size!==b.protocolos.length||new Set(b.auditoria.map(e=>e.opId)).size!==b.auditoria.length)throw Error('Banco de chaves com identificadores duplicados.');
+ const abertos=b.protocolos.filter(p=>!p.devolucao);
+ if(new Set(abertos.map(p=>p.viaturaId)).size!==abertos.length||abertos.some(p=>!b.viaturas.some(v=>v.id===p.viaturaId&&v.ativo)))throw Error('Protocolo de chaves inconsistente.');
+ return b;
+}
+function chaves13Aplicar_(b,op,ctx){
+ chaves13Validar_(b);
+ const opId=chaves13Id_(op?.opId),tipo=chaves13Texto_(op?.tipo,20,true),request=JSON.stringify(op);
+ if(request.length>12000)throw Error('Operação muito extensa.');
+ const anterior=b.auditoria.find(e=>e.opId===opId);
+ if(anterior){if(anterior.request!==request)throw Error('Identificador reutilizado.');return {changed:false,result:anterior.result};}
+ const byId=id=>b.viaturas.find(v=>v.id===id);
+ const aberto=id=>b.protocolos.find(p=>p.viaturaId===id&&!p.devolucao);
+ const event={opId,tipo,request,em:ctx.now,por:ctx.actor,serviceId:ctx.serviceId};
+ let result;
+ if(tipo==='cadastrar'||tipo==='editar'){
+  const v=chaves13Viatura_(op.viatura),old=byId(v.id);
+  if(tipo==='cadastrar'&&old||tipo==='editar'&&!old)throw Error('Cadastro existente ou não localizado.');
+  if(b.viaturas.some(p=>p.id!==v.id&&(p.placa===v.placa||p.prefixo===v.prefixo)))throw Error('Placa ou prefixo já cadastrado.');
+  if(old&&aberto(old.id)&&(old.placa!==v.placa||old.prefixo!==v.prefixo||old.unidade!==v.unidade))throw Error('Devolva a chave antes de modificar a identificação da viatura.');
+  const next={...v,ativo:old?old.ativo:true,condicao:old?.condicao||'Não conferida',updatedAt:ctx.now};
+  if(old)b.viaturas[b.viaturas.indexOf(old)]=next;else b.viaturas.push(next);
+  result={id:v.id};
+ }else if(['inativar','excluir','reativar','conferir'].includes(tipo)){
+  const id=chaves13Id_(op.viaturaId),v=byId(id);if(!v)throw Error('Viatura não localizada.');
+  if(aberto(id))throw Error('Há retirada pendente; registre a devolução primeiro.');
+  if(tipo==='excluir'){if(b.protocolos.some(p=>p.viaturaId===id))throw Error('Há histórico. Utilize inativação.');b.viaturas.splice(b.viaturas.indexOf(v),1);}
+  else if(tipo==='conferir'){
+   if(!v.ativo)throw Error('Viatura inativa.');
+   if(!['Disponível','Com alterações'].includes(op.condicao))throw Error('Condição inválida.');
+   v.condicao=op.condicao;v.conferenciaObs=chaves13Texto_(op.obs,1000,op.condicao==='Com alterações');v.conferidaEm=ctx.now;
+  }else v.ativo=tipo==='reativar';
+  result={id};
+ }else if(tipo==='retirar'){
+  const id=chaves13Id_(op.viaturaId),v=byId(id);
+  if(!v?.ativo||v.condicao!=='Disponível'||aberto(id))throw Error('Chave não disponível ou ainda não conferida.');
+  const militar=chaves13Militar_(op.militar),finalidade=chaves13Texto_(op.finalidade,300,true),obs=chaves13Texto_(op.obs,1000);
+  const year=ctx.year,n=b.protocolos.filter(p=>p.ano===year).reduce((m,p)=>Math.max(m,p.numero),0)+1;
+  const protocol={id:opId,viaturaId:id,veiculo:{prefixo:v.prefixo,placa:v.placa,secao:v.secao,unidade:v.unidade},numero:n,ano:year,retirada:{em:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,militar,finalidade,obs},devolucao:null};
+  b.protocolos.push(protocol);result={id:protocol.id,numero:n+'/'+year};
+ }else if(tipo==='devolver'){
+  const id=chaves13Id_(op.protocoloId),p=b.protocolos.find(r=>r.id===id);
+  if(!p||p.devolucao)throw Error('Retirada não localizada ou já devolvida.');
+  const militar=chaves13Militar_(op.militar);
+  if(!['Disponível','Com alterações'].includes(op.condicao))throw Error('Condição inválida.');
+  const obs=chaves13Texto_(op.obs,1000,op.condicao==='Com alterações');
+  p.devolucao={em:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,militar,condicao:op.condicao,obs};
+  const v=byId(p.viaturaId);v.condicao=op.condicao;result={id};
+ }else throw Error('Operação de chaves inválida.');
+ event.result=result;b.auditoria.push(event);b.revision++;
+ chaves13Validar_(b);return {changed:true,result};
+}
+function chaves13Resumo_(b,serviceId){
+ return {retiradas:b.protocolos.filter(p=>p.retirada.serviceId===serviceId),devolucoes:b.protocolos.filter(p=>p.devolucao?.serviceId===serviceId),pendentes:b.protocolos.filter(p=>!p.devolucao),disponiveis:b.viaturas.filter(v=>v.ativo&&v.condicao==='Disponível'&&!b.protocolos.some(p=>p.viaturaId===v.id&&!p.devolucao)).length,alteracoes:b.viaturas.filter(v=>v.ativo&&v.condicao!=='Disponível'&&!b.protocolos.some(p=>p.viaturaId===v.id&&!p.devolucao)).map(v=>({prefixo:v.prefixo,placa:v.placa,condicao:v.condicao,obs:v.conferenciaObs||''}))};
+}
+function chaves13Ler_(p){
+ const f=arquivo_(p,'chaves-v13.json');return f?chaves13Validar_(JSON.parse(f.getBlob().getDataAsString('UTF-8'))):chaves13Vazio_();
+}
+function chaves13Consultar_(){
+ verificarConta_(false);
+ return exclusivo_(()=>{const p=pastas_(),b=chaves13Ler_(p[0]),a=lerEstado_(p[0]),id=a.snapshot?sigepEpoch_(a.snapshot):'primeiro';
+ return {revision:b.revision,viaturas:b.viaturas,protocolos:b.protocolos.slice(-100),abertos:b.protocolos.filter(p=>!p.devolucao),resumo:chaves13Resumo_(b,id),serviceId:id};});
+}
+function chaves13Operar_(op){
+ verificarConta_(false);
+ return exclusivo_(()=>{
+  const p=pastas_(),b=chaves13Ler_(p[0]),a=lerEstado_(p[0]);
+  if(!a.snapshot||sigepEpoch_(a.snapshot)!==op?.serviceId)throw Error('Serviço não confirmado ou turno alterado. Sincronize o serviço.');
+  const s=a.snapshot.state,actor=chaves13Militar_({nome:s.resp,matricula:s.respMat,graduacao:s.respGrad}),now=new Date();
+  const r=chaves13Aplicar_(b,op,{actor,serviceId:op.serviceId,now:now.toISOString(),year:Utilities.formatDate(now,'America/Campo_Grande','yyyy')});
+  if(r.changed)json_(p[0],'chaves-v13.json',b);
+  return {...r.result,saved:true,revision:b.revision};
+ });
 }
