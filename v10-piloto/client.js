@@ -385,10 +385,18 @@ function clienteNuvemSIGEP_() {
   cloudIndicator.id='cloudIndicator';cloudIndicator.setAttribute('role','status');cloudIndicator.setAttribute('aria-live','polite');
   cloudIndicator.style.cssText='justify-self:end;text-align:right;font-size:13px;color:#c5d7e6';
   document.querySelector('header').append(cloudIndicator);
-  const exitForm=document.createElement('form');exitForm.method='POST';exitForm.action='/sair';exitForm.style.cssText='margin:4px 0';
-  const exitButton=document.createElement('button');exitButton.type='submit';exitButton.className='secondary';exitButton.textContent='Sair do sistema';exitForm.append(exitButton);
-  exitForm.addEventListener('submit',e=>{if(!confirm('Sair do SIGEP? O rascunho local será preservado neste navegador.')){e.preventDefault();return;}captureDraft();if(!persist()){e.preventDefault();alert('Não foi possível preservar o rascunho local. Confira o salvamento antes de sair.');}});
-  document.querySelector('header').append(exitForm);
+  const exitButton=document.createElement('button');exitButton.type='button';exitButton.className='secondary';exitButton.textContent='Sair do sistema';
+  exitButton.addEventListener('click',async()=>{
+    if(!confirm('Sair do SIGEP? O rascunho local será preservado neste navegador.'))return;
+    captureDraft();if(!persist()){alert('Não foi possível preservar o rascunho local. Confira o salvamento antes de sair.');return;}
+    exitButton.disabled=true;
+    try{
+      const r=await fetch('/sair',{method:'POST',credentials:'same-origin',cache:'no-store'});
+      if(!r.ok||new URL(r.url).pathname!=='/entrar')throw Error('Saída não confirmada.');
+      window.location.replace('/entrar');
+    }catch(_){alert('Não foi possível encerrar a sessão. Confira a conexão e tente novamente.');exitButton.disabled=false;}
+  });
+  document.querySelector('header').append(exitButton);
   // Revalida a sessão ao voltar à aba. Não confundir falta de rede com sessão inválida.
   const checkSession=async()=>{try{const r=await fetch('/api/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401)window.location.replace('/entrar');}catch(_){}};
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkSession()});
