@@ -826,7 +826,9 @@ function backupMensalSIGEP_(){
         const startedAt=new Date().toISOString();
         json_(estado,ESTADO_ARQ,atual);
         const pre=arquivo_(p[0],SIGEP_PRE_ARQ);if(pre)json_(estado,SIGEP_PRE_ARQ,lerPreCadastros_(p[0]));
-        json_(estado,'chaves-v13.json',chaves13Ler_(p[0]));
+        const chavesBackup=chaves13Ler_(p[0]);
+        if(chaves13Manifesto_(p[0]))chaves13CopiarBackup_(estado,chavesBackup,atual.snapshot?sigepEpoch_(atual.snapshot):'primeiro');
+        else json_(estado,'chaves-v13.json',chavesBackup);
         json_(hist,'gestao.json',lerGestao_(p[1]));
         const recent=arquivo_(p[1],'recentes.json');if(recent)json_(hist,'recentes.json',JSON.parse(recent.getBlob().getDataAsString('UTF-8')));
         const data={version:1,month,startedAt,complete:false,copied:0,derivedSkipped:0,
@@ -1069,8 +1071,106 @@ function chaves13Resumo_(b,serviceId){
  const pendentes=b.protocolos.filter(p=>!p.devolucao),ids=new Set(pendentes.map(p=>p.viaturaId));
  return {retiradas:b.protocolos.filter(p=>p.retirada.serviceId===serviceId),devolucoes:b.protocolos.filter(p=>p.devolucao?.serviceId===serviceId),pendentes,disponiveis:b.viaturas.filter(v=>v.ativo&&v.condicao==='Disponível'&&!ids.has(v.id)).length,alteracoes:b.viaturas.filter(v=>v.ativo&&v.condicao!=='Disponível'&&!ids.has(v.id)).map(v=>({prefixo:v.prefixo,placa:v.placa,condicao:v.condicao,obs:v.conferenciaObs||''}))};
 }
+// Armazenamento segmentado. O manifesto é o único ponto de publicação.
+// Blocos novos são escritos primeiro, sem substituir os anteriores.
+// O arquivo legado permanece intacto; jamais retornar ao legado se o manifesto for inválido.
+const CHAVES13_MANIFESTO='chaves-v13-manifesto.json';
+const CHAVES13_BLOCO_MAX=500000;
+function chaves13Manifesto_(p){
+ const f=arquivo_(p,CHAVES13_MANIFESTO);if(!f)return null;
+ const m=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+ if(m?.version!==2||!Number.isSafeInteger(m.revision)||m.revision<0||!Array.isArray(m.viaturas)||!Array.isArray(m.blocos)||!m.painel||m.painel.revision!==m.revision)throw Error('Manifesto de chaves inválido. Preserve os arquivos.');
+ const keys=new Set();
+ for(const b of m.blocos){
+  if(!['protocolos','auditoria'].includes(b.tipo)||!/^\d{4}-(0[1-9]|1[0-2])$/.test(b.mes)||!Array.isArray(b.files)||b.files.some(n=>!/^r\d+-[a-zA-Z0-9-]+-\d+\.json$/.test(n)))throw Error('Blocos de chaves inválidos.');
+  const k=b.tipo+':'+b.mes;if(keys.has(k))throw Error('Blocos duplicados.');keys.add(k);
+ }
+ return m;
+}
+function chaves13PastaBloco_(p,tipo,mes,criar){
+ const raiz=criar?pasta_(p,'Chaves - armazenamento mensal v13'):pastaExistente_(p,'Chaves - armazenamento mensal v13');
+ if(!raiz)return null;
+ const grupo=criar?pasta_(raiz,tipo):pastaExistente_(raiz,tipo);
+ return grupo?pastaMes_(grupo,mes,criar):null;
+}
+function chaves13Grupos_(b){
+ const groups=new Map();
+ for(const tipo of ['protocolos','auditoria']){
+  b[tipo].forEach((row,pos)=>{
+   const mes=chaves13Mes_(tipo==='protocolos'?row.retirada.em:row.em),k=tipo+':'+mes;
+   mesValido_(mes);if(!groups.has(k))groups.set(k,{tipo,mes,rows:[]});
+   groups.get(k).rows.push({pos,row});
+  });
+ }
+ return groups;
+}
+function chaves13Partir_(rows){
+ const out=[];let bloco=[],size=2;
+ for(const row of rows){
+  const n=JSON.stringify(row).length+1;
+  if(n+2>CHAVES13_BLOCO_MAX)throw Error('Registro de chave grande demais.');
+  if(size+n>CHAVES13_BLOCO_MAX){out.push(bloco);bloco=[];size=2;}
+  bloco.push(row);size+=n;
+ }
+ if(bloco.length)out.push(bloco);
+ return out;
+}
+function chaves13Painel_(b,serviceId){
+ return {revision:b.revision,viaturas:b.viaturas,protocolos:b.protocolos.slice(-20),movimentos:chaves13Movimentos_(b).slice(0,20),abertos:b.protocolos.filter(p=>!p.devolucao),resumo:chaves13Resumo_(b,serviceId),serviceId};
+}
+function chaves13GravarSegmentado_(p,b,serviceId,anterior=null,afetados=null){
+ chaves13Validar_(b);
+ const groups=chaves13Grupos_(b),blocos=[],geracao=Utilities.getUuid();
+ const antigos=new Map((anterior?.blocos||[]).map(x=>[x.tipo+':'+x.mes,x]));
+ for(const [k,g] of groups){
+  if(afetados&&!afetados.has(k)&&antigos.has(k)){blocos.push(antigos.get(k));continue;}
+  const dir=chaves13PastaBloco_(p,g.tipo,g.mes,true),files=[];
+  chaves13Partir_(g.rows).forEach((rows,i)=>{
+   const nome='r'+b.revision+'-'+geracao+'-'+i+'.json';
+   json_(dir,nome,rows);files.push(nome);
+  });
+  blocos.push({tipo:g.tipo,mes:g.mes,files});
+ }
+ const painel=chaves13Painel_(b,serviceId);
+ // Evitar repetir o cadastro no manifesto; o painel o recupera em tempo de leitura.
+ delete painel.viaturas;
+ const m={version:2,revision:b.revision,viaturas:b.viaturas,blocos,painel};
+ // Somente esta última gravação torna os blocos novos visíveis.
+ json_(p,CHAVES13_MANIFESTO,m);return m;
+}
 function chaves13Ler_(p){
- const f=arquivo_(p,'chaves-v13.json');return f?chaves13Validar_(JSON.parse(f.getBlob().getDataAsString('UTF-8'))):chaves13Vazio_();
+ const m=chaves13Manifesto_(p);
+ if(!m){const f=arquivo_(p,'chaves-v13.json');return f?chaves13Validar_(JSON.parse(f.getBlob().getDataAsString('UTF-8'))):chaves13Vazio_();}
+ const b={version:1,revision:m.revision,viaturas:m.viaturas,protocolos:[],auditoria:[]};
+ for(const g of m.blocos){
+  const dir=chaves13PastaBloco_(p,g.tipo,g.mes,false);
+  if(!dir)throw Error('Pasta de chaves ausente. Preserve o manifesto.');
+  for(const nome of g.files){
+   const f=arquivo_(dir,nome);if(!f)throw Error('Bloco de chaves ausente. Preserve o manifesto.');
+   const rows=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
+   if(!Array.isArray(rows)||rows.some(x=>!Number.isSafeInteger(x?.pos)||x.pos<0||!x.row))throw Error('Bloco de chaves inválido.');
+   b[g.tipo].push(...rows);
+  }
+ }
+ for(const tipo of ['protocolos','auditoria']){
+  b[tipo].sort((a,z)=>a.pos-z.pos);
+  if(b[tipo].some((x,i)=>x.pos!==i))throw Error('Sequência de chaves incompleta.');
+  b[tipo]=b[tipo].map(x=>x.row);
+ }
+ return chaves13Validar_(b);
+}
+function chaves13MesesAfetados_(b,op,r){
+ const event=b.auditoria[b.auditoria.length-1],affected=new Set(['auditoria:'+chaves13Mes_(event.em)]);
+ if(['retirar','devolver'].includes(op.tipo)){
+  const item=b.protocolos.find(p=>p.id===r.id);
+  if(!item)throw Error('Movimentação ausente.');
+  affected.add('protocolos:'+chaves13Mes_(item.retirada.em));
+ }
+ return affected;
+}
+function chaves13CopiarBackup_(destino,b,serviceId){
+ // Formato segmentado também na cópia mensal; sem referência aos blocos da origem.
+ return chaves13GravarSegmentado_(destino,b,serviceId);
 }
 function chaves13Ordem_(a,b){return String(b.em).localeCompare(String(a.em))||b.id.localeCompare(a.id);}
 function chaves13Linhas_(p){
@@ -1080,7 +1180,7 @@ function chaves13Linhas_(p){
 }
 function chaves13Movimentos_(b){return b.protocolos.flatMap(chaves13Linhas_).sort(chaves13Ordem_);}
 function chaves13Mes_(em){return Utilities.formatDate(new Date(em),'America/Campo_Grande','yyyy-MM');}
-// Índice derivado mensal; a fonte oficial continua sendo chaves-v13.json.
+// Índice derivado mensal; a fonte oficial é o manifesto segmentado ou o legado antes da migração.
 // Invalida antes de gravar a fonte e publica somente após concluir o índice.
 function chaves13IndiceKey_(p){return 'SIGEP_CHAVES_INDICE_V1_'+p.getId();}
 function chaves13IndiceMeta_(p){
@@ -1175,8 +1275,10 @@ function chaves13Historico_(f){
 }
 function chaves13Consultar_(){
  verificarConta_(false);
- return exclusivo_(()=>{const p=pastas_(),b=chaves13Ler_(p[0]),a=lerEstado_(p[0]),id=a.snapshot?sigepEpoch_(a.snapshot):'primeiro';
- let movimentos=[];
+ return exclusivo_(()=>{const p=pastas_(),a=lerEstado_(p[0]),id=a.snapshot?sigepEpoch_(a.snapshot):'primeiro',manifesto=chaves13Manifesto_(p[0]);
+ // A consulta normal não precisa ler os blocos históricos quando o turno coincide.
+ if(manifesto?.painel?.serviceId===id)return {...manifesto.painel,viaturas:manifesto.viaturas};
+ const b=chaves13Ler_(p[0]);let movimentos=[];
  try{
   const meta=chaves13IndiceMeta_(p[0]);
   if(!meta||meta.revision!==b.revision)throw Error('Índice ainda não confirmado.');
@@ -1187,14 +1289,14 @@ function chaves13Consultar_(){
 function chaves13Operar_(op){
  verificarConta_(false);
  return exclusivo_(()=>{
-  const p=pastas_(),b=chaves13Ler_(p[0]),a=lerEstado_(p[0]);
+  const p=pastas_(),anterior=chaves13Manifesto_(p[0]),b=chaves13Ler_(p[0]),a=lerEstado_(p[0]);
   if(!a.snapshot||sigepEpoch_(a.snapshot)!==op?.serviceId)throw Error('Serviço não confirmado ou turno alterado. Sincronize o serviço.');
   const s=a.snapshot.state,actor=chaves13Militar_({nome:s.resp,matricula:s.respMat,graduacao:s.respGrad}),now=new Date();
   const r=chaves13Aplicar_(b,op,{actor,serviceId:op.serviceId,now:now.toISOString(),year:Utilities.formatDate(now,'America/Campo_Grande','yyyy')});
   if(r.changed){
    let meta=null;try{meta=chaves13IndiceMeta_(p[0]);}catch(_){}
    PropertiesService.getScriptProperties().deleteProperty(chaves13IndiceKey_(p[0]));
-   json_(p[0],'chaves-v13.json',b);
+   chaves13GravarSegmentado_(p[0],b,op.serviceId,anterior,anterior?chaves13MesesAfetados_(b,op,r.result):null);
    try{chaves13IndiceAtualizar_(p[0],b,meta,op,r.result);}catch(e){console.log('Índice de chaves será reconstruído: '+e.message);}
   }
   return {...r.result,saved:true,revision:b.revision};
