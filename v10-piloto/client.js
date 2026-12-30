@@ -1156,7 +1156,8 @@ function clienteNuvemSIGEP_() {
         const ok=await sync();
         if(ok===false||!ready||blocked||conflict||pendingSync||!baseCloud||!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud)))throw Error('Identificação do serviço não confirmada.');
         for(const row of rows){
-          if(row.op.serviceId!==localServiceId)throw Error('Operação de turno anterior pendente. Confira antes de continuar.');
+          // O servidor reconhece operações já confirmadas inclusive após a troca de turno.
+          // Uma operação inédita de turno anterior será rejeitada, sem mudar sua autoria.
           if(localStorage.getItem(row.k)!==row.raw)continue;
           const r=await rpc('chaves13Operar',row.op);
           if(r?.saved!==true)throw Error('Operação de chave não confirmada.');
@@ -1177,7 +1178,10 @@ function clienteNuvemSIGEP_() {
   async function keyEnqueue(tipo,fields,delay=0){
     if(keyBusy||exitSaving||closing)throw Error('Aguarde a operação atual.');
     if(!s.resp?.trim()||!s.respMat?.trim()||!s.respGrad)throw Error('Identifique o Permanência na aba Serviço antes de registrar.');
-    const op={opId:newRecordId(),tipo,serviceId:localServiceId,...fields,...(['retirar','devolver'].includes(tipo)?{em:new Date().toISOString()}: {})};
+    const existente=keyQueue().find(r=>r.op.tipo===tipo&&((tipo==='retirar'&&r.op.viaturaId===fields.viaturaId)||(tipo==='devolver'&&r.op.protocoloId===fields.protocoloId)));
+    if(existente)throw Error('Esta movimentação já está na fila. Utilize Atualizar / sincronizar; não registre novamente.');
+    const op={opId:newRecordId(),tipo,serviceId:localServiceId,...fields};
+    if(tipo==='retirar'||tipo==='devolver')op.em=tipo==='retirar'&&fields.em?fields.em:new Date().toISOString();
     const row={op,due:Date.now()+delay};
     localStorage.setItem(keyQueuePrefix+op.opId,JSON.stringify(row));
     if(localStorage.getItem(keyQueuePrefix+op.opId)!==JSON.stringify(row))throw Error('Não foi possível confirmar a gravação local.');
@@ -1265,13 +1269,29 @@ function clienteNuvemSIGEP_() {
     nome.oninput=()=>update(nome,mat,true);mat.oninput=()=>update(mat,nome,false);
     return ()=>{if(!nome.value.trim()||!mat.value.trim()||!grad.value)throw Error('Preencha nome, matrícula e posto/graduação.');return {nome:nome.value.trim(),matricula:mat.value.trim(),graduacao:grad.value};};
   }
+  function keyDataHoraIso13(data,hora){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(data)||!/^\d{2}:\d{2}$/.test(hora))throw Error('Informe a data e o horário da retirada.');
+    const alvo=data+'T'+hora,utc=Date.parse(alvo+':00Z');
+    if(!Number.isFinite(utc)||new Date(utc).toISOString().slice(0,16)!==alvo)throw Error('Data ou horário inválido.');
+    const format=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Campo_Grande',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    const local=t=>{const p=Object.fromEntries(format.formatToParts(new Date(t)).map(x=>[x.type,x.value]));return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute;};
+    let t=utc;
+    for(let i=0;i<3;i++){const atual=local(t);if(atual===alvo)return new Date(t).toISOString();t+=utc-Date.parse(atual+':00Z');}
+    throw Error('Horário local inválido ou inexistente.');
+  }
   function keyMovimento(v){
     keyDialog('Registrar retirada',form=>{
       form.append(keyText('p',v.prefixo+' · '+v.placa+' · '+v.unidade));
       const militar=keyMilFields(form),finalidade=keyField(form,'Finalidade da retirada'),obs=keyField(form,'Observações');
+      const agora=sigepAgora_(),data=keyField(form,'Data da retirada',agora.data),hora=keyField(form,'Horário da retirada',agora.hora);
+      data.type='date';hora.type='time';let manual=false;
+      data.oninput=hora.oninput=()=>{manual=true;};
+      form.append(keyText('p','O horário será atualizado ao confirmar, salvo se você alterar a data ou hora manualmente.'));
       return async()=>{
         const m=militar();if(!finalidade.value.trim())throw Error('Informe a finalidade.');
-        await keyEnqueue('retirar',{viaturaId:v.id,militar:m,finalidade:finalidade.value,obs:obs.value});
+        const em=manual?keyDataHoraIso13(data.value,hora.value):new Date().toISOString();
+        if(Date.parse(em)>Date.now()+300000)throw Error('A retirada não pode ser registrada em horário futuro.');
+        await keyEnqueue('retirar',{viaturaId:v.id,militar:m,finalidade:finalidade.value,obs:obs.value,em});
         milLocalRemember({nome:m.nome,mat:m.matricula,grad:m.graduacao});
       };
     });
@@ -1356,7 +1376,7 @@ function clienteNuvemSIGEP_() {
             const queued=queue.some(r=>r.op.tipo==='devolver'&&r.op.protocoloId===p.id);
             const button=keyButton(queued?'Devolução aguardando sincronização':'Registrar devolução',()=>keyEnqueue('devolver',{protocoloId:p.id}),false);button.disabled=queued||keyBusy;b.append(button);
           }
-          else if(v.ativo){if(v.condicao!=='Disponível')b.append(keyButton('Confirmar chave na Permanência',()=>keyEnqueue('conferir',{viaturaId:v.id,condicao:'Disponível',obs:''})));if(v.condicao==='Disponível')b.append(keyButton('Registrar retirada',()=>keyMovimento(v),false));b.append(keyButton(v.vinculo==='outra'?'Finalizar permanência':'Inativar',async()=>{if(confirm('Inativar este cadastro preservando o histórico?'))await keyEnqueue('inativar',{viaturaId:v.id});}));}
+          else if(v.ativo){if(v.condicao!=='Disponível')b.append(keyButton('Confirmar chave na Permanência',()=>keyEnqueue('conferir',{viaturaId:v.id,condicao:'Disponível',obs:''})));if(v.condicao==='Disponível'){const aguardando=queue.some(r=>r.op.tipo==='retirar'&&r.op.viaturaId===v.id),btn=keyButton(aguardando?'Retirada aguardando sincronização':'Registrar retirada',()=>keyMovimento(v),false);btn.disabled=aguardando||keyBusy;b.append(btn);}b.append(keyButton(v.vinculo==='outra'?'Finalizar permanência':'Inativar',async()=>{if(confirm('Inativar este cadastro preservando o histórico?'))await keyEnqueue('inativar',{viaturaId:v.id});}));}
           else b.append(keyButton('Reativar',()=>keyEnqueue('reativar',{viaturaId:v.id})));
           if(!p)b.append(keyButton('Excluir sem histórico',async()=>{if(confirm('Excluir somente se não houver protocolo associado?'))await keyEnqueue('excluir',{viaturaId:v.id});}));
         }
