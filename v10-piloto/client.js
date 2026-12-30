@@ -451,13 +451,18 @@ function clienteNuvemSIGEP_() {
   function preStatus(){
     const el=$('preCadastroStatus');if(!el)return;
     const formDoc=preNorm($('pd-0')?.value),formName=preNorm($('pn-0')?.value);
-    const hasForm=Boolean(formDoc||formName),doc=hasForm?formDoc:preLastDoc,name=hasForm?formName:preLastName;
+    const hasForm=Boolean(formDoc||formName);
+    const aviso=!hasForm&&entradaCadastroAviso13?.serviceId===localServiceId?entradaCadastroAviso13:null;
+    const visita=aviso&&s.people.find(p=>p._sigepId===aviso.id);
+    if(aviso&&!aviso.saved){sigepCadastroAviso13(el,'erro','Entrada ainda não confirmada no armazenamento local.');return;}
+    const doc=hasForm?formDoc:visita?preNorm(visita.doc):preLastDoc,name=hasForm?formName:visita?preNorm(visita.nome):preLastName;
     const confirmed=preCatalog.rows.find(p=>p.doc===doc&&preNorm(p.nome)===name);
     const queued=prePending.get(doc),pending=queued&&preNorm(queued.nome)===name?queued:null;
-    const relevantError=preError&&(!hasForm||doc===preLastDoc&&name===preLastName);
+    const relevantError=preError&&doc===preLastDoc&&name===preLastName;
     if(relevantError)sigepCadastroAviso13(el,'erro',preError);
     else if(pending)sigepCadastroAviso13(el,'ok','salvo neste navegador; envio ao Drive pendente.');
     else if(confirmed)sigepCadastroAviso13(el,'ok','confirmado no Drive.');
+    else if(visita&&aviso.saved)sigepCadastroAviso13(el,'ok',doc?'entrada salva neste navegador; confirmação do cadastro pendente.':'entrada salva neste navegador; documento não informado.');
     else if(!navigator.onLine)sigepCadastroAviso13(el,'info','Sem conexão — consulte os cadastros locais.');
     else if(preCacheWarning)sigepCadastroAviso13(el,'info',preCacheWarning);
     else sigepCadastroAviso13(el);
