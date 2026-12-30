@@ -270,12 +270,29 @@ function clienteNuvemSIGEP_() {
     const val=text('a','Validar assinatura eletrônica');val.href='https://validar.iti.gov.br/';val.target='_blank';val.rel='noopener noreferrer';val.style.cssText='display:block;margin:12px 0';dialog.append(val);
     const f=document.createElement('input');f.type='file';f.accept='.pdf,application/pdf';dialog.append(text('label','Anexar PDF assinado'),f);
     const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';label.append(check,document.createTextNode(' Confirmei a assinatura no VALIDAR e conferi a Parte Diária.'));dialog.append(label);
-    btn('Arquivar PDF assinado',async()=>{if(!f.files?.[0]||!check.checked)throw Error('Selecione o PDF assinado e confirme a conferência.');if(f.files[0].size>8*1024*1024)throw Error('PDF acima de 8 MB.');const data=await rpc('anexarAssinado13',month,id,await toBase64(f.files[0]),true);info.textContent='PDF arquivado. '+data.verificacao;});
-    btn('Baixar PDF assinado',async()=>downloadPdf13(await rpc('baixarAssinado13',month,id)));
-    btn('Visualizar texto do e-mail',async()=>{const data=await rpc('envioStatus13',month,id);const body=text('pre','Para: '+data.destinatario+'\nAssunto: '+data.assunto+'\n\n'+data.corpo);body.style.cssText='white-space:pre-wrap;background:#edf3f7;padding:12px';dialog.querySelector('pre')?.remove();dialog.append(body);info.textContent='Situação: '+data.status;});
-    btn('Simular envio à P3',async()=>{if(!confirm('Registrar uma simulação sem enviar e-mail real?'))return;const data=await rpc('simularEnvio13',month,id);info.textContent=data.mensagem;});
+    const arquivar=btn('Arquivar PDF assinado',async()=>{if(!f.files?.[0]||!check.checked)throw Error('Selecione o PDF assinado e confirme a conferência.');if(f.files[0].size>8*1024*1024)throw Error('PDF acima de 8 MB.');await rpc('anexarAssinado13',month,id,await toBase64(f.files[0]),true);await atualizarEnvio13();});
+    const baixarAssinado=btn('Baixar PDF assinado',async()=>downloadPdf13(await rpc('baixarAssinado13',month,id)));
+    const preview=text('pre','Consultando o encaminhamento…');preview.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;background:#edf3f7;padding:12px;max-height:320px;overflow:auto';dialog.append(text('h3','E-mail à P3 — prévia automática'),preview);
+    const situacao=text('p','Verificando anexo…');situacao.setAttribute('role','status');dialog.append(situacao);
+    let ultimoEnvio=null;
+    async function atualizarEnvio13(){
+      const data=await rpc('envioStatus13',month,id);if(!dialog.isConnected)return;
+      ultimoEnvio=data;
+      preview.textContent='De: '+data.remetente+'\nPara: '+data.destinatario+'\nAssunto: '+data.assunto+'\nAnexo: '+(data.anexo?.nome||'Aguardando PDF assinado')+'\n\n'+data.corpo;
+      const concluido=data.status==='simulado';
+      situacao.textContent=data.erroAnexo|| (concluido?'Simulação registrada em '+new Date(data.simuladoEm).toLocaleString('pt-BR',{timeZone:'America/Campo_Grande'})+' — nenhum e-mail real enviado.':data.anexo?'PDF assinado arquivado; conferência declarada pelo operador. Pronto para simulação.':'Aguardando PDF assinado.');
+      simular.disabled=!data.podeSimular;baixarAssinado.disabled=!data.anexo;arquivar.disabled=concluido;f.disabled=concluido;check.disabled=concluido;
+    }
+    btn('Atualizar situação do encaminhamento',atualizarEnvio13);
+    const simular=btn('Simular envio à P3',async()=>{
+      const atual=await rpc('envioStatus13',month,id);
+      if(!atual.podeSimular||!ultimoEnvio?.anexo||ultimoEnvio.anexo.sha256!==atual.anexo?.sha256){await atualizarEnvio13();throw Error('Confira o anexo e a situação atualizada antes de continuar.');}
+      if(!confirm('Confirma a simulação do encaminhamento para '+atual.destinatario+' com o PDF assinado? Nenhum e-mail real será enviado.'))return;
+      await rpc('simularEnvio13',month,id);await atualizarEnvio13();
+    });simular.disabled=true;baixarAssinado.disabled=true;
     const done=btn('CIENTE',()=>{if(auto&&!pdfUrl13)throw Error('O PDF ainda não foi confirmado. Utilize a opção de tentar novamente.');reconhecerEntrega13(month,id);dialog.close();});done.style.cssText='display:block;margin-top:16px;background:#19753b;color:white';dialog.addEventListener('cancel',e=>e.preventDefault());dialog.addEventListener('close',()=>{if(pdfUrl13){const url=pdfUrl13;setTimeout(()=>URL.revokeObjectURL(url),180000);}entregaAtiva13=false;dialog.remove();});
     document.body.append(dialog);dialog.showModal();
+    void atualizarEnvio13().catch(e=>{situacao.textContent=e.message;});
     if(auto){try{await prepararPdf13(true);if(dialog.isConnected)window.open(gov.href,'_blank','noopener,noreferrer');}catch(e){retryPdf.hidden=false;info.textContent='Serviço arquivado, mas PDF automático não confirmado: '+e.message+' Use a opção de tentar novamente.';}}
     else{try{const st=await rpc('envioStatus13',month,id);await prepararPdf13(false);info.textContent='PDF original disponível. Situação: '+st.status;}catch(e){retryPdf.hidden=false;info.textContent=e.message;}}
   }
