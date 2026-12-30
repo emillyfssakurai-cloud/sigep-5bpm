@@ -200,7 +200,7 @@ function clienteNuvemSIGEP_() {
   // A fila de gravações fica separada do rascunho e só é descartada após confirmação.
   const prePrefix=STORAGE_KEY+'-pre-cadastro-';
   const preDBName=STORAGE_KEY+'-cache-catalogo';
-  let preCatalog={version:1,revision:-1,rows:[]},prePending=new Map(),preBusy=false,preError='',preCacheWarning='',preRetryTimer=null,preLastDoc='',preLastName='';
+  let preCatalog={version:1,revision:-1,rows:[]},prePending=new Map(),preBusy=false,preError='',preCacheWarning='',preRetryTimer=null,preLastDoc='',preLastName='',preFichaAberta=false,preFichaDoc='';
   const PRE_SEND_DELAY=60000,PRE_RETRY_DELAY=30000;
   function preNorm(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim().replace(/\s+/g,' ')}
   function preItem(p){
@@ -265,13 +265,35 @@ function clienteNuvemSIGEP_() {
       tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||Error('Falha no cache'));tx.onabort=()=>reject(tx.error||Error('Cache não gravado'));
     });}finally{db.close();}
   }
+  function preRenderFicha(item,pending,confirmed){
+    const box=$('preCadastroFicha'),title=$('preCadastroFichaTitulo'),body=$('preCadastroFichaDados');
+    if(!box||!title||!body)return;
+    box.hidden=!item;
+    if(!item){body.replaceChildren();preFichaDoc='';preFichaAberta=false;return;}
+    if(preFichaDoc!==item.doc){preFichaDoc=item.doc;preFichaAberta=false;}
+    title.textContent='Ver pré-cadastro — '+item.nome;
+    body.replaceChildren();
+    for(const [label,value] of [['Nome completo',item.nome],['Documento / matrícula',item.doc],['Categoria',({V:'Visitante',PS:'Prestador de serviço',PM:'Militar de outra unidade'})[item.cat]],['Posto / graduação',item.grad],['Salvamento',pending?'Salvo neste navegador; envio ao Drive pendente.':confirmed?'Confirmado no Google Drive.':'']]){
+      if(!value)continue;
+      const line=document.createElement('div'),key=document.createElement('strong');
+      key.textContent=label+': ';line.append(key,document.createTextNode(value));body.append(line);
+    }
+    box.open=preFichaAberta;
+    box.ontoggle=()=>{if(preFichaDoc===item.doc)preFichaAberta=box.open;};
+  }
   function preStatus(){
     const el=$('preCadastroStatus');if(!el)return;
     const n=prePending.size;
-    const confirmed=preCatalog.rows.find(p=>p.doc===preLastDoc&&preNorm(p.nome)===preLastName);
-    const pending=prePending.has(preLastDoc);
-    el.style.color=preError?'#9c343b':pending||n?'#805600':confirmed?'#19753b':'';
-    el.textContent=preError?preError+(n?' ('+n+' pré-cadastro(s) aguardando confirmação.)':''):pending||n?(!navigator.onLine?'Pré-cadastro salvo no navegador — aguardando conexão.':'Pré-cadastro salvo no navegador — envio ao Drive após 1 minuto.'):confirmed?'Pré-cadastro confirmado no Drive.':preCacheWarning;
+    // Ao reabrir com a identificação no formulário, recuperar a ficha local/confirmada.
+    const formDoc=preNorm($('pd-0')?.value),formName=preNorm($('pn-0')?.value);
+    const doc=preLastDoc||formDoc,name=preLastName||formName;
+    const confirmed=preCatalog.rows.find(p=>p.doc===doc&&preNorm(p.nome)===name);
+    const queued=prePending.get(doc);
+    const pending=queued&&preNorm(queued.nome)===name?queued:null;
+    const item=pending||confirmed||null;
+    el.style.color=preError?'#9c343b':pending?'#805600':confirmed?'#19753b':n?'#805600':'';
+    el.textContent=preError?preError+(n?' ('+n+' pré-cadastro(s) aguardando confirmação.)':''):pending?(!navigator.onLine?'Pré-cadastro salvo no navegador — aguardando conexão.':'Pré-cadastro salvo no navegador — envio ao Drive após 1 minuto.'):confirmed?'Pré-cadastro confirmado no Drive.':n?n+' pré-cadastro(s) aguardando confirmação no Drive.':preCacheWarning;
+    preRenderFicha(item,pending,confirmed);
   }
   function preNotify(){
     preStatus();if(typeof atualizarSugestoesPreCadastro==='function')atualizarSugestoesPreCadastro();
@@ -334,7 +356,7 @@ function clienteNuvemSIGEP_() {
   preCadastroBuscarLocal=preLocalSearch;
   preCadastroAtualizarStatus=preStatus;
   preCadastroRegistrar=(p,automatic=false)=>{
-    const item=preItem(p);if(!item){preError='Para o pré-cadastro, confira o formato do nome e do documento de teste.';preNotify();return;}
+    const item=preItem(p);if(!item){preLastDoc='';preLastName='';preError='Para o pré-cadastro, confira o formato do nome e do documento de teste.';preNotify();return;}
     preLastDoc=item.doc;preLastName=preNorm(item.nome);
     // Documento é a chave: homônimos com documentos diferentes são pessoas distintas.
     const confirmed=preCatalog.rows.find(r=>r.doc===item.doc),pending=prePending.get(item.doc);
@@ -901,7 +923,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.8';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.9';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
