@@ -25,9 +25,8 @@ function testarArquivoMensal(source){
     const n=api.lerEstado_(api.pastas_()[0]);
     const entry=snapshot.history[0],bank=api.chaves13Ler_(api.pastas_()[0]);
     // Preparação equivalente à interface atual, sem substituir as validações do servidor.
-    if(!entry.state.chavesConferencia){
+    if(entry.state.chavesRevision===undefined){
       entry.state.chavesRevision=bank.revision;
-      entry.state.chavesConferencia={revision:bank.revision};
       entry.state.chavesResumo=api.chaves13Resumo_(bank,api.sigepEpoch_(n.snapshot||{}));
     }
     snapshot.serviceId=id;
