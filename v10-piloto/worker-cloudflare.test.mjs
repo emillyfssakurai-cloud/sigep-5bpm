@@ -8,7 +8,7 @@ const origin='https://sigep-5bpm-v13.bpmcoxim.workers.dev';
 // Valores exclusivamente sintéticos de teste, não usar na implantação.
 const env={SIGEP_ACCESS_PASSWORD:'senha-ficticia-exclusiva-teste',SIGEP_SESSION_SECRET:'a'.repeat(64),SIGEP_LOGIN_LIMIT:{limit:async()=>({success:true})},ASSETS:{fetch:async()=>new Response('interface de teste')}};
 const req=(path,opts={})=>new Request(origin+path,opts);
-const login=(password=env.SIGEP_ACCESS_PASSWORD,opts={})=>req('/entrar',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded',...opts.headers},body:new URLSearchParams({password,remember:'1'}).toString()});
+const login=(password=env.SIGEP_ACCESS_PASSWORD,opts={})=>req('/entrar',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded',...opts.headers},body:new URLSearchParams({password}).toString()});
 const api=(cookie,body={method:'lerNuvem',args:[]},extra={})=>req('/api/sigep',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie||'',...extra},body:JSON.stringify(body)});
 const cookieOnly=r=>r.headers.get('Set-Cookie').split(';')[0];
 test('sem configuração: acesso bloqueado',async()=>assert.equal((await worker.fetch(req('/'),{})).status,503));
@@ -21,6 +21,8 @@ test('login exibe formulário e nunca o segredo',async()=>{
   const r=await worker.fetch(req('/entrar'),env);assert.equal(r.status,200);
   const html=await r.text();assert.match(html,/type="password"/);assert.ok(!html.includes(env.SIGEP_ACCESS_PASSWORD));
   assert.equal(r.headers.get('Cache-Control'),'no-store');
+  assert.match(html,/<details[^>]*><summary[^>]*>Dica da senha<\/summary><p>Dica: 90190<\/p><\/details>/);
+  assert.ok(!html.includes('7 dias')&&!html.includes('name="remember"'));
 });
 test('senha incorreta, origem inválida e limite de tentativas',async()=>{
   assert.equal((await worker.fetch(login('senha-errada'),env)).status,401);
@@ -29,16 +31,18 @@ test('senha incorreta, origem inválida e limite de tentativas',async()=>{
 });
 test('senha correta: sessão segura e acesso autenticado',async()=>{
   const r=await worker.fetch(login(),env);assert.equal(r.status,303);
-  const sc=r.headers.get('Set-Cookie');assert.match(sc,/Secure; HttpOnly; SameSite=Strict; Max-Age=604800/);
+  const sc=r.headers.get('Set-Cookie');assert.match(sc,/Secure; HttpOnly; SameSite=Strict; Max-Age=34560000/);
   const cookie=cookieOnly(r);
   const page=await worker.fetch(req('/',{headers:{Cookie:cookie}}),env);
   assert.equal(await page.text(),'interface de teste');assert.equal(page.headers.get('Cache-Control'),'no-store');
-  assert.equal((await worker.fetch(req('/api/session',{headers:{Cookie:cookie}}),env)).status,200);
+  const renewed=await worker.fetch(req('/api/session',{headers:{Cookie:cookie}}),env);assert.equal(renewed.status,200);assert.match(renewed.headers.get('Set-Cookie'),/Max-Age=34560000/);
 });
 test('cookies alterados, vencidos, duplicados, senha trocada e origem diferente',async()=>{
-  const now=Date.now(),c=(await issueSession(env,origin,true,now)).split(';')[0],opts={headers:{Cookie:c}};
+  const now=Date.now(),c=(await issueSession(env,origin,now)).split(';')[0],opts={headers:{Cookie:c}};
   assert.equal(await hasSession(req('/',opts),env,origin,now),true);
-  assert.equal(await hasSession(req('/',opts),env,origin,now+7*86400000),false);
+  assert.equal(await hasSession(req('/',opts),env,origin,now+8*86400000),true);
+  assert.equal(await hasSession(req('/',opts),env,origin,now+399*86400000),true);
+  assert.equal(await hasSession(req('/',opts),env,origin,now+400*86400000),false);
   assert.equal(await hasSession(req('/',opts),{...env,SIGEP_ACCESS_PASSWORD:'senha-ficticia-modificada'},origin,now),false);
   assert.equal(await hasSession(req('/',opts),env,'https://example.test',now),false);
   assert.equal(await hasSession(req('/',{headers:{Cookie:c+'; '+c}}),env,origin,now),false);
