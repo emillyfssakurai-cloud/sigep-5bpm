@@ -258,9 +258,27 @@ function clienteNuvemSIGEP_() {
   function reconhecerEntrega13(month,id){
     const x=lerEntrega13();if(x?.month===month&&x.id===id)localStorage.removeItem(ENTREGA_NOTICE);
   }
+  // Recuperar o PDF e o texto da Parte Diária do cache independente do índice do histórico.
+  async function entregaLocal13(month,id){
+    try{
+      const local=await histReadDB('encerramento:'+id);
+      if(!local||typeof local.pdf!=='string'||!local.nome||local.month&&local.month!==month)return null;
+      let email=local.email||null;
+      if(!email&&pendingClose?.id===id&&pendingClose.key===local.key&&key(pack())===local.key)email=envioResumo13_({state:pack().state});
+      if(!email){
+        const docs=await histReadDB('docs'),hit=Array.isArray(docs)?docs.find(d=>d.key===month+'/'+id+'/0'&&d.entry?.id===id):null;
+        if(hit?.entry?.state)email=envioResumo13_(hit.entry);
+      }
+      return {nome:local.nome,base64:local.pdf,email};
+    }catch(_){return null;}
+  }
+  function invalidarEntregaLocal13(month,id,motivo){
+    reconhecerEntrega13(month,id);
+    window.dispatchEvent(new CustomEvent('sigep-entrega-invalidada13',{detail:{month,id,motivo}}));
+  }
   function retomarEntrega13(){
     const x=lerEntrega13();
-    if(x&&!entregaAtiva13&&!closing&&!exitSaving&&!pendingClose&&navigator.onLine&&ready&&!blocked)void entregaDialog13(x.month,x.id,true);
+    if(x&&!entregaAtiva13&&!closing&&!busy&&!exitSaving&&!blocked&&(x.pdfLocal||!pendingClose&&navigator.onLine&&ready))void entregaDialog13(x.month,x.id,true).catch(e=>status('Não foi possível recuperar o encaminhamento: '+e.message,'err'));
   }
   function gmailParte13(data,withBody=true){
     if(data?.destinatario!=='p3_5bpm@pm.ms.gov.br'||typeof data.assunto!=='string'||typeof data.corpo!=='string')throw Error('Modelo de e-mail da P3 indisponível.');
@@ -287,6 +305,9 @@ function clienteNuvemSIGEP_() {
   async function entregaDialog13(month,id,auto=false,localPdf=null,tabs=null){
     if(entregaAtiva13){fecharAbasParte13(tabs);return;}
     entregaAtiva13=true;
+    const novaEntrega=Boolean(localPdf);
+    if(!localPdf&&auto&&lerEntrega13()?.id===id)localPdf=await entregaLocal13(month,id);
+    let invalidada=false;
     const dialog=document.createElement('dialog');dialog.style.cssText='width:min(92vw,680px);padding:24px;border:0;border-radius:12px;color:#17394d';
     const text=(tag,value)=>{const e=document.createElement(tag);e.textContent=value;return e};
     const heading=text('h2',localPdf?'Parte Diária gerada com sucesso!':auto?'Serviço encerrado com sucesso!':'Assinatura e encaminhamento da Parte Diária');heading.style.color='#19753b';
@@ -299,15 +320,15 @@ function clienteNuvemSIGEP_() {
     function bloquearEntrega(b,disabled){bloqueios.set(b,Boolean(disabled));atualizarBotoesEntrega();}
     const btn=(label,fn)=>{const b=text('button',label);b.type='button';b.className='secondary';bloqueios.set(b,false);b.onclick=async()=>{if(entregaOcupada||bloqueios.get(b))return;entregaOcupada=true;atualizarBotoesEntrega();try{await fn();}catch(e){info.textContent=e.message;}finally{entregaOcupada=false;atualizarBotoesEntrega();}};dialog.append(b);return b};
     let pdfUrl13=null;
-    const pdfPreview=text('a','Visualizar Parte Diária em PDF');pdfPreview.target='_blank';pdfPreview.rel='noopener noreferrer';pdfPreview.hidden=true;pdfPreview.style.cssText='display:block;margin:12px 0';dialog.append(pdfPreview);
-    const pdfSave=text('a','Baixar PDF novamente');pdfSave.hidden=true;pdfSave.style.cssText='display:block;margin:12px 0';dialog.append(pdfSave);
+    const pdfPreview=text('a','Visualizar Parte Diária em PDF');pdfPreview.target='_blank';pdfPreview.rel='noopener noreferrer';pdfPreview.hidden=true;pdfPreview.style.cssText='display:none;margin:12px 0';dialog.append(pdfPreview);
+    const pdfSave=text('a','Baixar PDF novamente');pdfSave.hidden=true;pdfSave.style.cssText='display:none;margin:12px 0';dialog.append(pdfSave);
     async function prepararPdf13(automatico){
       const data=localPdf||await rpc('pdf13',month,id);
       if(!dialog.isConnected)return;
       const next=URL.createObjectURL(blobPdf13(data));if(pdfUrl13)URL.revokeObjectURL(pdfUrl13);pdfUrl13=next;
       pdfPreview.href=next;pdfPreview.hidden=auto;pdfPreview.style.display=auto?'none':'block';pdfSave.href=next;pdfSave.download=data.nome;pdfSave.hidden=auto;pdfSave.style.display=auto?'none':'block';
       retryPdf.hidden=true;
-      if(automatico&&(!lerEntrega13()?.pdfLocal||localPdf)){pdfSave.click();}
+      if(automatico&&(novaEntrega||!lerEntrega13()?.pdfLocal)){pdfSave.click();}
       info.textContent='';
     }
     const retryPdf=btn('Tentar gerar PDF novamente',async()=>prepararPdf13(true));retryPdf.hidden=auto;
@@ -315,36 +336,52 @@ function clienteNuvemSIGEP_() {
     let emailPronto=localPdf?.email||null,ultimoEnvio=null,consultaEnvioSeq=0;
     const formatEmail=data=>'De: '+data.remetente+'\nPara: '+data.destinatario+'\nAssunto: '+data.assunto+'\n\n'+data.corpo;
     const preview=text('pre',emailPronto?formatEmail(emailPronto):'Consultando o encaminhamento…');preview.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;background:#edf3f7;padding:12px;max-height:240px;overflow:auto';dialog.append(text('h3','Encaminhamento da Parte Diária à P3'),preview);
-    const modoAviso=text('p','Consultando a autorização de envio…');modoAviso.style.fontWeight='600';dialog.append(modoAviso);
+    const modoAviso=text('p',emailPronto?'Confira a mensagem e selecione o PDF assinado.':'');modoAviso.style.fontWeight='600';dialog.append(modoAviso);
     const f=document.createElement('input');f.type='file';f.accept='.pdf,application/pdf';f.id='sigep-pdf-assinado';const arquivoLabel=text('label','Anexar PDF assinado pelo Gov.br');arquivoLabel.htmlFor=f.id;dialog.append(arquivoLabel,f);
     const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';label.append(check,document.createTextNode(' Confirmei a assinatura digital e que este PDF corresponde à Parte Diária deste serviço.'));dialog.append(label);
     const codigoLabel=text('label','Código de autorização do envio');const codigo=document.createElement('input');codigo.type='password';codigo.autocomplete='off';codigo.maxLength=200;codigoLabel.append(codigo);codigoLabel.hidden=true;codigoLabel.style.display='none';dialog.append(codigoLabel);
-    const situacao=text('p','Aguardando consulta…');situacao.setAttribute('role','status');dialog.append(situacao);
+    const situacao=text('p',pendingClose?.id===id?'Aguardando arquivamento. Você já pode selecionar o PDF assinado.':'Selecione o PDF assinado.');situacao.setAttribute('role','status');dialog.append(situacao);
     const concluido=data=>['simulado','enviado','envio_incerto','enviando'].includes(data?.status);
-    const atualizarBotao=()=>{const data=ultimoEnvio,temAnexo=Boolean(data?.anexo),novo=Boolean(f.files?.[0]);bloquearEntrega(enviar,!data||pendingClose?.id===id||concluido(data)||(!temAnexo&&!novo)||(novo&&!check.checked)||(data.modo==='real'&&!codigo.value.trim()));};
+    const atualizarBotao=()=>{const data=ultimoEnvio,temAnexo=Boolean(data?.anexo),novo=Boolean(f.files?.[0]);bloquearEntrega(enviar,invalidada||!navigator.onLine||pendingClose?.id===id||concluido(data)||(!temAnexo&&!novo)||(novo&&!check.checked)||(data?.modo==='real'&&!codigo.value.trim()));};
     const enviar=btn('Encaminhar Parte Diária',async()=>{
       info.textContent='';
-      let atual=await rpc('envioStatus13',month,id);
-      if(concluido(atual)){await atualizarEnvio13();return;}
-      if(!ultimoEnvio||atual.modo!==ultimoEnvio.modo){await atualizarEnvio13();throw Error('A autorização mudou. Confira a tela e confirme novamente.');}
+      if(invalidada||pendingClose?.id===id)throw Error('O arquivamento ainda não foi confirmado.');
+      const anterior=ultimoEnvio;
+      situacao.textContent='Conferindo autorização e situação do encaminhamento…';
+      const atual=await consultarEnvio13();
+      if(!atual||invalidada)return;
+      if(concluido(atual))return;
+      if(anterior&&atual.modo!==anterior.modo)throw Error('A autorização mudou. Confira a tela e confirme novamente.');
+      // Se o primeiro clique revelar o modo real, mostrar o código antes de enviar.
+      if(atual.modo==='real'&&!codigo.value.trim()){situacao.textContent='Informe o código de autorização e clique em Enviar e-mail à P3.';codigo.focus();return;}
       const file=f.files?.[0];
       if(file&&(!check.checked||file.size>8*1024*1024||!file.name.toLowerCase().endsWith('.pdf')))throw Error('Selecione um PDF de até 8 MB e confirme sua assinatura.');
       if(!file&&!atual.anexo)throw Error('Anexe o PDF assinado.');
       const real=atual.modo==='real',token=real?codigo.value:'';
       if(real&&!token.trim())throw Error('Informe o código de autorização.');
       if(!confirm(real?'Enviar a Parte Diária com o PDF assinado para '+atual.destinatario+'?':'Confirmar a simulação de encaminhamento? Nenhum e-mail real será enviado.'))return;
-      if(file){await rpc('anexarAssinado13',month,id,await toBase64(file),true);atual=await rpc('envioStatus13',month,id);}
-      if(atual.modo!==(real?'real':'homologacao')||!atual.anexo?.sha256)throw Error('Modo ou anexo alterado. Confira novamente.');
-      try{await rpc('encaminharP313',month,id,atual.anexo.sha256,atual.modo,token,true);}
-      catch(e){try{await atualizarEnvio13();}catch(_){}throw e;}
+      try{
+        let sha=atual.anexo?.sha256;
+        if(file){
+          situacao.textContent='Arquivando PDF assinado…';
+          const gravado=await rpc('anexarAssinado13',month,id,await toBase64(file),true);
+          if(gravado?.status!=='assinatura_declarada_conferida'||!gravado.sha256)throw Error('Anexo não confirmado.');
+          sha=gravado.sha256;
+        }
+        if(!sha||invalidada)throw Error('Anexo não confirmado. Confira novamente.');
+        situacao.textContent=real?'Enviando a Parte Diária…':'Registrando simulação…';
+        // A autorização, o hash do anexo e a idempotência são revalidados pelo servidor.
+        const recibo=await rpc('encaminharP313',month,id,sha,atual.modo,token,true);
+        if(!recibo||recibo.status!==(real?'enviado':'simulado'))throw Error('Resultado não confirmado. Consulte a situação antes de repetir.');
+        f.value='';check.checked=false;
+        aplicarEnvio13({...atual,...recibo,destinatario:recibo.destino||atual.destinatario,modo:atual.modo});
+      }catch(e){try{await consultarEnvio13();}catch(_){}throw e;}
       finally{codigo.value='';}
-      f.value='';check.checked=false;await atualizarEnvio13();
     });enviar.style.cssText='display:block;margin:12px 0;background:#19753b;color:white;font-weight:600';bloquearEntrega(enviar,true);
     f.addEventListener('change',()=>{check.checked=false;atualizarBotao();});check.addEventListener('change',atualizarBotao);codigo.addEventListener('input',atualizarBotao);
     const baixarAssinado=btn('Baixar PDF assinado arquivado',async()=>downloadPdf13(await rpc('baixarAssinado13',month,id)));bloquearEntrega(baixarAssinado,true);
-    async function atualizarEnvio13(){
-      if(pendingClose?.id===id){situacao.textContent='Aguardando arquivamento no Drive. Você já pode assinar e selecionar o PDF.';bloquearEntrega(enviar,true);return;}
-      const seq=++consultaEnvioSeq,data=await rpc('envioStatus13',month,id);if(!dialog.isConnected||seq!==consultaEnvioSeq)return;
+    function aplicarEnvio13(data){
+      if(!dialog.isConnected||invalidada)return;
       ultimoEnvio=data;emailPronto=data;preview.textContent=formatEmail(data);
       const real=data.modo==='real',fim=concluido(data);
       modoAviso.textContent=real?'Envio direto pela conta de Coxim.':'HOMOLOGAÇÃO — apenas simulação, sem envio de e-mail real.';
@@ -354,14 +391,35 @@ function clienteNuvemSIGEP_() {
       situacao.textContent=data.erroAnexo||(data.status==='enviado'?'E-mail enviado pelo serviço de e-mail em '+new Date(data.enviadoEm).toLocaleString('pt-BR',{timeZone:'America/Campo_Grande'})+'.':data.status==='simulado'?'Simulação registrada. Nenhum e-mail real enviado.':fim?'Tentativa de envio sem confirmação. Consulte o administrador; não reenvie.':data.anexo?'PDF assinado arquivado. Confira antes de encaminhar.':'Selecione o PDF assinado.');
       bloquearEntrega(baixarAssinado,!data.anexo);atualizarBotao();
     }
-    btn('Atualizar situação do encaminhamento',atualizarEnvio13);
-    const done=btn('CIENTE',()=>{if(auto&&!pdfUrl13)throw Error('O PDF ainda não foi confirmado. Utilize a opção de tentar novamente.');if(pendingClose?.id!==id)reconhecerEntrega13(month,id);dialog.close();});done.style.cssText='display:block;margin-top:16px;background:#19753b;color:white';dialog.addEventListener('cancel',e=>e.preventDefault());dialog.addEventListener('close',()=>{if(pdfUrl13){const url=pdfUrl13;setTimeout(()=>URL.revokeObjectURL(url),180000);}entregaAtiva13=false;dialog.remove();});
+    let consultaAtiva13=null;
+    async function consultarEnvio13(){
+      if(invalidada)throw Error('Encerramento não confirmado. Não encaminhe este PDF.');
+      if(pendingClose?.id===id){situacao.textContent='Aguardando arquivamento. Você já pode assinar e selecionar o PDF.';atualizarBotao();return null;}
+      if(consultaAtiva13)return consultaAtiva13;
+      const seq=++consultaEnvioSeq;
+      consultaAtiva13=(async()=>{const data=await rpc('envioStatus13',month,id);if(!dialog.isConnected||invalidada||seq!==consultaEnvioSeq)return null;aplicarEnvio13(data);return data;})();
+      try{return await consultaAtiva13;}finally{consultaAtiva13=null;}
+    }
+    btn('Atualizar situação do encaminhamento',consultarEnvio13);
+    const done=btn('CIENTE',()=>{if(auto&&!pdfUrl13&&!invalidada)throw Error('O PDF ainda não foi confirmado. Utilize a opção de tentar novamente.');if(pendingClose?.id!==id)reconhecerEntrega13(month,id);dialog.close();});done.style.cssText='display:block;margin-top:16px;background:#19753b;color:white';dialog.addEventListener('cancel',e=>e.preventDefault());dialog.addEventListener('close',()=>{if(pdfUrl13){const url=pdfUrl13;setTimeout(()=>URL.revokeObjectURL(url),180000);}entregaAtiva13=false;dialog.remove();});
     document.body.append(dialog);dialog.showModal();
-    const refreshAfterArchive=localPdf?setInterval(()=>{if(!dialog.isConnected){clearInterval(refreshAfterArchive);return;}if(pendingClose?.id!==id&&navigator.onLine){void atualizarEnvio13().then(()=>{clearInterval(refreshAfterArchive);}).catch(e=>{situacao.textContent=e.message;});}},5000):null;
-    void atualizarEnvio13().catch(e=>{situacao.textContent=e.message;});
+    // Apenas observar a conclusão local do arquivamento. Não consultar o Drive a cada intervalo.
+    let estavaPendente=pendingClose?.id===id;
+    const invalidar=e=>{if(e.detail?.id!==id||e.detail?.month!==month)return;invalidada=true;consultaEnvioSeq++;f.disabled=true;check.disabled=true;codigo.disabled=true;bloquearEntrega(baixarAssinado,true);atualizarBotao();info.textContent=e.detail.motivo+' Não encaminhe este PDF. Encerre novamente após conferir os dados.';situacao.textContent='Encerramento não confirmado.';};
+    window.addEventListener('sigep-entrega-invalidada13',invalidar);
+    const observar=()=>{
+      if(invalidada)return;
+      const pendente=pendingClose?.id===id;
+      if(estavaPendente&&!pendente){situacao.textContent='Serviço arquivado. Selecione o PDF assinado e confirme o encaminhamento.';if(!emailPronto)void consultarEnvio13().catch(e=>{situacao.textContent=e.message;});}
+      estavaPendente=pendente;atualizarBotao();
+    };
+    const timer=setInterval(observar,1000);
+    dialog.addEventListener('close',()=>{clearInterval(timer);window.removeEventListener('sigep-entrega-invalidada13',invalidar);},{once:true});
+    if(!emailPronto&&!estavaPendente)void consultarEnvio13().catch(e=>{situacao.textContent=e.message;});
+    else atualizarBotao();
     if(auto){try{
       await prepararPdf13(true);
-      if(dialog.isConnected&&pdfUrl13&&(!lerEntrega13()?.pdfLocal||localPdf)){
+      if(dialog.isConnected&&pdfUrl13&&(novaEntrega||!lerEntrega13()?.pdfLocal)){
         abrirAbaParte13(tabs?.pdf,pdfUrl13);
         abrirAbaParte13(tabs?.gov,gov.href);
         if(tabs)tabs.used=true;
@@ -702,7 +760,7 @@ function clienteNuvemSIGEP_() {
           // Uma revisão diferente só libera o rascunho depois de confirmar que o ID
           // do encerramento não foi arquivado. A cópia local continua disponível.
           protectLocalVersions(local,remote.snapshot);
-          localStorage.removeItem(PENDING);pendingClose=null;
+          invalidarEntregaLocal13(month,pendingClose.id,'Outra sessão atualizou o serviço.');localStorage.removeItem(PENDING);pendingClose=null;
           status('Encerramento não efetuado: outra sessão atualizou o serviço. Revise os registros antes de encerrar novamente.','err');
         }
       }
@@ -801,6 +859,9 @@ function clienteNuvemSIGEP_() {
       }finally{closeRetryBusy13=false;scheduleClose13(true);}
     },delay|| (retry?30000:0));
   }
+  function podeEncerrarLocal13(x,now=Date.now()){
+    return Boolean(x.ready&&!x.blocked&&!x.conflict&&!x.pendingSync&&x.baseCloud&&x.baseCloud.serviceId===x.serviceId&&Number.isSafeInteger(x.rev)&&x.rev>=0&&!x.keyError&&x.queueLength===0&&x.keyData?.serviceId===x.serviceId&&Number.isSafeInteger(x.keyData.revision)&&x.keyData.resumo&&Number.isFinite(x.keyRefreshedAt)&&now-x.keyRefreshedAt>=0&&now-x.keyRefreshedAt<60000);
+  }
   async function closeCloud(automatic=false){
     const quiet=automatic===true;
     const warn=message=>{if(quiet)status(message,'err');else alert(message);};
@@ -821,15 +882,18 @@ function clienteNuvemSIGEP_() {
     try{
     if(keyQueue().length&&!await keyFlush(true))return warn('Confirme as operações de chaves antes de encerrar: '+keyError);
     if(!ready||blocked||conflict)return warn('A nuvem precisa estar conectada antes de encerrar. Os dados foram mantidos.');
-    if(!pendingClose){await sync();if(!ready||blocked||conflict||!baseCloud||!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud)))return warn('Aguarde a confirmação das alterações mais recentes antes de encerrar.');}
+    // Usar a última revisão confirmada e o resumo recente das chaves quando seguros.
+    // A revisão e as chaves ainda serão conferidas atomicamente no servidor ao arquivar.
+    const fastLocal=!pendingClose&&podeEncerrarLocal13({ready,blocked,conflict,pendingSync,baseCloud,rev,serviceId:localServiceId,keyData,keyRefreshedAt,keyError,queueLength:keyQueue().length});
+    if(!pendingClose&&!fastLocal){await sync();if(!ready||blocked||conflict||!baseCloud||!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud)))return warn('Aguarde a confirmação das alterações mais recentes antes de encerrar.');}
     if(!pendingClose){
       try{
-        const fresh=await keyRefresh();
+        const fresh=fastLocal?keyData:await keyRefresh();
         if(fresh.serviceId!==localServiceId)return warn('O serviço foi atualizado em outra sessão. Sincronize antes de encerrar.');
         s.chavesResumo=copy(fresh.resumo);s.chavesRevision=fresh.revision;
         if(!save())return warn('Não foi possível salvar o resumo das chaves.');
-        const confirmed=await sync();
-        if(confirmed===false||!ready||blocked||conflict||pendingSync||!baseCloud||!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud)))return warn('Confirme o resumo das chaves antes de encerrar.');
+        if(!fastLocal){const confirmed=await sync();
+        if(confirmed===false||!ready||blocked||conflict||pendingSync||!baseCloud||!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud)))return warn('Confirme o resumo das chaves antes de encerrar.');}
       }catch(e){return warn('Não foi possível confirmar as chaves: '+e.message);}
     }
     const x=pack();
@@ -844,10 +908,10 @@ function clienteNuvemSIGEP_() {
       closing=true;lock(true);
       try{
         const pdf=await toBase64(gerarPartePdfLocal13(x.state)),word=await toBase64(makeDoc(x.state));
-        local={key:staged.key,pdf,word,nome:fileName(x.state)+'.pdf'};
+        local={key:staged.key,month:staged.month,pdf,word,nome:fileName(x.state)+'.pdf',email:envioResumo13_({state:x.state})};
         await histUpdateDB('encerramento:'+staged.id,()=>local);
         const read=await histReadDB('encerramento:'+staged.id);
-        if(!read||read.key!==local.key||read.pdf!==pdf||read.word!==word)throw Error('Arquivos locais não confirmados.');
+        if(!read||read.key!==local.key||read.pdf!==pdf||read.word!==word||!sigepEqual_(read.email,local.email))throw Error('Arquivos locais não confirmados.');
         staged.dueAt=Date.now()+CLOSE_SEND_DELAY13;
         put(PENDING,staged);
         const saved=get(PENDING);
@@ -858,7 +922,7 @@ function clienteNuvemSIGEP_() {
       lock(true);$('app').inert=true;$('nav').inert=true;
       status('PDF e Word gerados e salvos neste navegador. Envio automático ao Drive após 30 segundos.','wait');
       scheduleClose13();
-      const entrega=entregaDialog13(staged.month,staged.id,true,{nome:local.nome,base64:local.pdf,email:envioResumo13_({state:x.state})},tabs);
+      const entrega=entregaDialog13(staged.month,staged.id,true,{nome:local.nome,base64:local.pdf,email:local.email},tabs);
       tabs=null; // A tela de entrega passa a ser responsável pelas abas reservadas.
       void entrega.catch(e=>status('Arquivos locais preservados. Não foi possível abrir as orientações: '+e.message,'err'));return;
     }
@@ -879,7 +943,7 @@ function clienteNuvemSIGEP_() {
       apply(remote.snapshot,'Histórico');mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;
       try{await preencherNumero13();}catch(e){status('Próximo número ainda não confirmado: '+e.message,'err');}
       status('Serviço encerrado e arquivado no Drive do BPM.','ok');$('feedback').textContent='Serviço arquivado. Confira a Parte Diária e as orientações de assinatura.';
-    }catch(e){if(String(e.message).includes('CHAVES_ATUALIZADAS13')){localStorage.removeItem(PENDING);pendingClose=null;status('Chaves atualizadas por outra sessão. Tente encerrar novamente para atualizar o resumo.','err');if(!quiet)alert('Chaves atualizadas por outra sessão. Tente encerrar novamente para atualizar o resumo.');return;}ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
+    }catch(e){if(String(e.message).includes('CHAVES_ATUALIZADAS13')){invalidarEntregaLocal13(pendingClose.month,pendingClose.id,'A situação das chaves foi atualizada por outra sessão.');localStorage.removeItem(PENDING);pendingClose=null;keyData=null;keyRefreshedAt=0;status('Chaves atualizadas por outra sessão. Tente encerrar novamente para atualizar o resumo.','err');if(!quiet)alert('Chaves atualizadas por outra sessão. Tente encerrar novamente para atualizar o resumo.');return;}ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
     finally{closing=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;scheduleClose13(true);}else{scheduleClose13();retomarEntrega13();}}
     }finally{fecharAbasParte13(tabs);}
   }
@@ -1607,7 +1671,7 @@ function clienteNuvemSIGEP_() {
     if(blocked||closing||busy||conflict)return;
     if(!ready)await boot();
     if(!ready||blocked||closing||busy||conflict)return;
-    if(pendingClose){scheduleClose13();}else{retomarEntrega13();await sync();}
+    if(pendingClose){scheduleClose13();retomarEntrega13();}else{retomarEntrega13();await sync();}
   }
   // A consulta do catálogo é independente do salvamento do turno (10 min).
   function preRefreshVisible(){
