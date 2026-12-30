@@ -29,7 +29,15 @@ if(!oldDraft.test(html))throw Error('Quadro de rascunho original não localizado
 html=html.replace(oldDraft,'<div id="saveState" role="status" hidden></div>');
 if(!html.includes('<meta name="referrer" content="same-origin">')||html.includes('<meta name="referrer" content="no-referrer">'))throw Error('Política de origem incompatível com login e sincronização');
 const client=readFileSync(join(dir,'client.js'),'utf8');
+const localPdf=readFileSync(join(dir,'pdf-local.js'),'utf8');
+function lib(name,version,file){
+  const root=join(dir,'node_modules',name);
+  if(JSON.parse(readFileSync(join(root,'package.json'),'utf8')).version!==version)throw Error('Versão de '+name+' não confirmada.');
+  const code=readFileSync(join(root,'dist',file),'utf8');
+  return code.replace(/\/\/# sourceMappingURL=.*$/gm,'').replace(/<\/script/gi,'<\\/script');
+}
+const pdfLib=lib('jspdf','4.2.1','jspdf.umd.min.js')+'\n'+lib('jspdf-autotable','5.0.9','jspdf.plugin.autotable.min.js');
 if(!html.includes("STORAGE_KEY='sigep-v13-homologacao-v1'")||!html.endsWith('</body></html>')||/<\/script/i.test(client))throw Error('Modelo ou cliente inesperado');
-html=html.replace('</body></html>',()=>'<script>const SIGEP_GATEWAY='+JSON.stringify(gateway)+';\n'+client+'</'+'script></body></html>');
+html=html.replace('</body></html>',()=>'<script>const SIGEP_GATEWAY='+JSON.stringify(gateway)+';\n'+pdfLib+'\n'+localPdf+'\n'+client+'</'+'script></body></html>');
 mkdirSync(join(dir,'dist'),{recursive:true});writeFileSync(join(dir,'dist','index.html'),html);
 console.log('Interface de homologação gerada em v10-piloto/dist/index.html');
