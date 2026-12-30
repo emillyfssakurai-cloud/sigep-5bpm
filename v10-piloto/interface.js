@@ -153,7 +153,10 @@ function sugerirPreCadastro(event){
   for(const p of data.rows){
     const b=document.createElement('button');b.type='button';b.className='secondary';
     b.style.cssText='display:block;width:100%;text-align:left;white-space:normal;margin:3px 0;padding:8px 10px;font-weight:400';
-    b.textContent=p.nome+' · '+p.doc+' · '+({V:'Visitante',PS:'Prestador de serviço',PM:'Militar'}[p.cat]||'')+(p.grad?' · '+p.grad:'');
+    const nome=document.createElement('span');nome.style.cssText='display:block;font-weight:600';nome.textContent=p.nome;
+    const doc=document.createElement('span');doc.style.cssText='display:block;font-size:12px;font-weight:400';doc.textContent=p.doc;
+    const cat=document.createElement('span');cat.style.cssText='display:block;font-size:12px;font-weight:400';cat.textContent=({V:'Visitante',PS:'Prestador de serviço',PM:'Militar'}[p.cat]||'')+(p.grad?' · '+p.grad:'');
+    b.append(nome,doc,cat);
     b.onclick=()=>preencherPreCadastro(p);
     b.onkeydown=e=>{
       if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const next=e.key==='ArrowDown'?b.nextElementSibling:b.previousElementSibling;if(next?.tagName==='BUTTON')next.focus();else if(e.key==='ArrowUp')input.focus();}
