@@ -28,6 +28,18 @@ async function google(env,body){
   if(data.mode!=="piloto"||data.ok!==true)return {ok:false,error:data.mode==="piloto"&&typeof data.error==="string"?data.error:"Resposta do piloto não confirmada."};
   return {ok:true,mode:"piloto",result:data.result};
 }
+// A resposta contém os bytes originais do PDF, sem link público do Drive.
+export function cartilhaResponse(data,download=false){
+  if(!data?.ok||typeof data.result?.base64!=="string")return reply("Cartilha ainda não disponível. Consulte o administrador do SIGEP.",503);
+  try{
+    const encoded=data.result.base64;
+    if(encoded.length>11200000)throw Error("PDF muito grande");
+    const raw=atob(encoded),bytes=Uint8Array.from(raw,x=>x.charCodeAt(0));
+    if(bytes.length<8||bytes.length>8*1024*1024||String.fromCharCode(...bytes.slice(0,5))!=="%PDF-")throw Error("PDF inválido");
+    if(data.result.size!==bytes.length)throw Error("Tamanho divergente");
+    return new Response(bytes,{status:200,headers:{...headers,"Content-Type":"application/pdf","Content-Disposition":(download?"attachment":"inline")+'; filename="Cartilha_Orientacao_COPOM_5BPM.pdf"',"Content-Security-Policy":"frame-ancestors 'none'","Cache-Control":"private, no-store"}});
+  }catch{return reply("Não foi possível validar o PDF da cartilha.",502);}
+}
 export default {
   async fetch(request,env){
     const url=new URL(request.url);
@@ -56,6 +68,12 @@ export default {
         const r=json({ok:true});const renewal=await renewalCookie(request,env,ORIGIN);if(renewal)r.headers.set("Set-Cookie",renewal);return r;
       }
     }catch{return reply("Não foi possível validar o acesso.",503);}
+    // Executado somente após a verificação da sessão acima.
+    if(url.pathname==="/apoio/cartilha-copom.pdf"){
+      if(request.method!=="GET")return reply("Método não permitido.",405);
+      try{return cartilhaResponse(await google(env,{method:"cartilha13",args:[]}),url.searchParams.get("download")==="1");}
+      catch{return reply("Não foi possível consultar a cartilha no Drive. Tente novamente.",502);}
+    }
     if(url.pathname==="/teste"&&request.method==="GET"){
       try{const result=await google(env,{method:"lerNuvem",args:[]});return result.ok?reply("SIGEP 13 — Conexão com Google Drive confirmada!"):reply("Conexão não confirmada.",502);}
       catch{return reply("Falha na conexão com Google Drive.",502);}
