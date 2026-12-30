@@ -1112,6 +1112,60 @@ function conferirPreCadastroFrotaSIGEP13(){
  const resumo={configurado:data.configurado,total:data.rows.length,semPrefixo:data.rows.filter(r=>!r.prefixo).length,aConferir:data.rows.filter(r=>r.vinculacao==='A confirmar').length};
  console.log(JSON.stringify(resumo));return resumo;
 }
+
+/* Carga única da frota institucional: executada somente pelo administrador no editor.
+   A aplicação publicada continua usando sua raiz de homologação.
+   O arquivo de origem permanece privado, fora do GitHub. */
+function chaves13ImportacaoCoximValidar_(data){
+ if(data?.version!==1||data.ambiente!=='producao'||!Array.isArray(data.rows)||!data.rows.length||data.rows.length>500)throw Error('Arquivo de frota de produção inválido.');
+ const rows=data.rows.map(r=>{
+  const placa=chaves13Placa_(r.placa),rodas=String(r.rodas||'');
+  if(!/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placa)||!['4','2'].includes(rodas))throw Error('Confira placa e categoria da frota.');
+  return {placa,modelo:chaves13Texto_(r.modelo,100,true),rodas};
+ });
+ if(new Set(rows.map(r=>r.placa)).size!==rows.length)throw Error('Placas duplicadas no arquivo de importação.');
+ return rows;
+}
+function chaves13MesclarFrotaCoxim_(b,rows,ctx){
+ chaves13Validar_(b);
+ const existentes=new Map();
+ for(const v of b.viaturas){const placa=chaves13Placa_(v.placa);if(existentes.has(placa))throw Error('Existem placas duplicadas na base. Confira antes de importar.');existentes.set(placa,v);}
+ const anterior=b.auditoria.find(e=>e.opId===ctx.batchId);
+ if(anterior)return {changed:false,...anterior.result,jaImportada:true};
+ let inseridas=0,preservadas=0,categorias=0;
+ for(const r of rows){
+  const old=existentes.get(r.placa);
+  if(old){preservadas++;if(old.vinculo==='bpm'&&!old.rodas){old.rodas=r.rodas;categorias++;}continue;}
+  const v=chaves13Viatura_({id:ctx.newId(),placa:r.placa,modelo:r.modelo,rodas:r.rodas,vinculo:'bpm'});
+  const next={...v,ativo:true,condicao:'Não conferida',updatedAt:ctx.now};
+  b.viaturas.push(next);existentes.set(r.placa,next);inseridas++;
+ }
+ const result={inseridas,preservadas,categorias,total:rows.length};
+ b.auditoria.push({opId:ctx.batchId,tipo:'importacao-frota',request:JSON.stringify({origem:'arquivo institucional privado',total:rows.length}),em:ctx.now,por:{nome:'Administração SIGEP',matricula:'',graduacao:''},serviceId:ctx.serviceId,result});
+ b.revision++;chaves13Validar_(b);
+ return {changed:true,...result};
+}
+function importarFrotaProducaoSIGEP13(){
+ verificarConta_(true);
+ if(CONTA_SIGEP!=='bpmcoxim@gmail.com')throw Error('Use a conta institucional.');
+ return exclusivo_(()=>{
+  const props=PropertiesService.getScriptProperties(),id=props.getProperty('SIGEP_FROTA_PRODUCAO_RAIZ_ID');
+  if(!id||id===props.getProperty('SIGEP_TEST_FOLDER_ID'))throw Error('Configure a raiz institucional de produção, diferente da homologação.');
+  const raiz=DriveApp.getFolderById(id);
+  if(raiz.getName()!=='SIGEP – 5º BPM'||raiz.getSharingAccess()!==DriveApp.Access.PRIVATE)throw Error('A raiz de produção deve ser a pasta institucional privada SIGEP – 5º BPM.');
+  const file=arquivo_(raiz,'SIGEP_Coxim_frota_importacao.json');
+  if(!file||file.isTrashed()||file.getSize()>1000000||file.getSharingAccess()!==DriveApp.Access.PRIVATE)throw Error('Arquivo privado de importação não localizado ou inválido.');
+  const data=JSON.parse(file.getBlob().getDataAsString('UTF-8')),rows=chaves13ImportacaoCoximValidar_(data);
+  const dir=pastaExistente_(raiz,PASTAS_SIGEP[0]);
+  if(!dir||dir.getSharingAccess()!==DriveApp.Access.PRIVATE)throw Error('Pasta do serviço de produção não localizada ou não privada.');
+  const a=lerEstado_(dir),serviceId=a.snapshot?sigepEpoch_(a.snapshot):'primeiro';
+  const b=chaves13Ler_(dir),manifesto=chaves13Manifesto_(dir);
+  const r=chaves13MesclarFrotaCoxim_(b,rows,{batchId:'frota-coxim-importacao-v1',serviceId,now:new Date().toISOString(),newId:()=>Utilities.getUuid()});
+  if(r.changed){PropertiesService.getScriptProperties().deleteProperty(chaves13IndiceKey_(dir));chaves13GravarSegmentado_(dir,b,serviceId,manifesto);}
+  console.log(JSON.stringify(r));return r;
+ });
+}
+
 function chaves13Militar_(x){
  return {nome:chaves13Texto_(x?.nome,120,true),matricula:chaves13Texto_(x?.matricula,40,true),graduacao:chaves13Texto_(x?.graduacao,40,true)};
 }
