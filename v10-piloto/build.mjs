@@ -20,9 +20,9 @@ html=html.replaceAll("connect-src 'none'","connect-src "+(gateway||"'self'"))
  .replace('Verifique e registre as pendências antes de encerrar.','Para cada item em aberto, atualize o registro de origem ou informe a providência ao substituto.')
  .replace('O serviço será guardado no histórico deste navegador.','O serviço será guardado na nuvem de teste após confirmação.')
  .replace('guardando uma cópia no histórico local.','guardando o histórico e o Word no Drive de teste.')
- .replace('Os serviços ficam neste navegador e perfil. Limpar os dados do site ou trocar de navegador pode remover o acesso ao histórico. Mantenha os documentos exportados no local institucional.','Os serviços encerrados ficam no histórico de demonstração.')
+ .replace('Os serviços ficam neste navegador e perfil. Limpar os dados do site ou trocar de navegador pode remover o acesso ao histórico. Mantenha os documentos exportados no local institucional.','Os serviços encerrados ficam disponíveis no histórico.')
  .replace('Nenhum serviço encerrado neste navegador.','Nenhum serviço encerrado no histórico carregado.')
- .replace('Versão 9.2 · Salvamento automático local','Versão 12.0 em desenvolvimento · Ambiente de demonstração');
+ .replace('Versão 9.2 · Salvamento automático local','Versão 12.1.6 · Ambiente de treinamento');
 const oldDraft=/<div class="panel autosave"><h3[^>]*>Rascunho do serviço<\/h3><div id="saveState" role="status"><\/div><p class="muted"[^>]*>[^<]*<\/p><\/div>/;
 if(!oldDraft.test(html))throw Error('Quadro de rascunho original não localizado');
 html=html.replace(oldDraft,'<div id="saveState" role="status" hidden></div>');
