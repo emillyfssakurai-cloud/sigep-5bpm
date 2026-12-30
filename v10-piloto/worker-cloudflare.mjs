@@ -3,7 +3,7 @@ import {authConfigured,hasSession,tryLogin,loginPage,expiredCookie,renewalCookie
 const ORIGIN = "https://sigep-5bpm-v13.bpmcoxim.workers.dev";
 const encoder = new TextEncoder();
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,"0")).join("");
-const headers = {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","X-Robots-Tag":"noindex, nofollow"};
+const headers = {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"same-origin","X-Frame-Options":"DENY","X-Robots-Tag":"noindex, nofollow"};
 const reply = (body,status=200,type="text/plain; charset=utf-8") => new Response(body,{status,headers:{...headers,"Content-Type":type}});
 const json = (x,status=200) => reply(JSON.stringify(x),status,"application/json; charset=utf-8");
 // Aplicar o limite de bytes também quando Content-Length estiver ausente.
