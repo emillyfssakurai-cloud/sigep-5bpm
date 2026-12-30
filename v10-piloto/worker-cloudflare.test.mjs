@@ -21,6 +21,7 @@ test('login exibe formulário e nunca o segredo',async()=>{
   const r=await worker.fetch(req('/entrar'),env);assert.equal(r.status,200);
   const html=await r.text();assert.match(html,/type="password"/);assert.ok(!html.includes(env.SIGEP_ACCESS_PASSWORD));
   assert.equal(r.headers.get('Cache-Control'),'no-store');
+  assert.equal(r.headers.get('Referrer-Policy'),'same-origin');
   assert.match(html,/<details[^>]*><summary[^>]*>Dica da senha<\/summary><p>Dica: 190190<\/p><\/details>/);
   assert.ok(!html.includes('7 dias')&&html.includes('name="remember" value="1" checked'));
 });
@@ -28,6 +29,7 @@ test('senha incorreta sem bloqueio por quantidade de tentativas e origem inváli
   for(let i=0;i<20;i++)assert.equal((await worker.fetch(login('senha-errada'),env)).status,401);
   assert.equal((await worker.fetch(login(),env)).status,303);
   assert.equal((await worker.fetch(login(env.SIGEP_ACCESS_PASSWORD,{headers:{Origin:'https://example.test'}}),env)).status,403);
+  assert.equal((await worker.fetch(login(env.SIGEP_ACCESS_PASSWORD,{headers:{Origin:'null'}}),env)).status,403);
 });
 test('senha de homologação com seis caracteres é aceita; cinco não configura acesso',async()=>{
   const short={...env,SIGEP_ACCESS_PASSWORD:'aB7!xQ'};
@@ -40,6 +42,7 @@ test('senha correta: sessão segura e acesso autenticado',async()=>{
   const cookie=cookieOnly(r);
   const page=await worker.fetch(req('/',{headers:{Cookie:cookie}}),env);
   assert.equal(await page.text(),'interface de teste');assert.equal(page.headers.get('Cache-Control'),'no-store');
+  assert.equal(page.headers.get('Referrer-Policy'),'same-origin');
   const renewed=await worker.fetch(req('/api/session',{headers:{Cookie:cookie}}),env);assert.equal(renewed.status,200);assert.equal(renewed.headers.get('Set-Cookie'),null);
 });
 test('cookies alterados, vencidos, duplicados, senha trocada e origem diferente',async()=>{
