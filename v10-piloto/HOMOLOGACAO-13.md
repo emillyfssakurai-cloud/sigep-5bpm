@@ -23,7 +23,7 @@ Interromper se qualquer teste falhar. Configurar os quatro valores na área de s
 - SIGEP_SCRIPT_URL: URL /exec do NOVO Apps Script.
 - SIGEP_GATEWAY_SECRET: mesmo segredo do Apps Script de homologação.
 - SIGEP_SESSION_SECRET: outro segredo aleatório de 64 caracteres hexadecimais.
-- SIGEP_ACCESS_PASSWORD: senha forte de homologação (16 a 256 caracteres), distinta da produção.
+- SIGEP_ACCESS_PASSWORD: senha de homologação (6 a 256 caracteres), distinta da produção. Senhas curtas sem limitação de tentativas são inadequadas para dados reais; exigir revisão de segurança e senha forte antes de produção.
 
 O arquivo wrangler.json identifica somente o Worker de homologação. Conferir nome, conta Cloudflare, endpoint e pasta antes de executar `npx.cmd --yes wrangler@4 deploy`. A interface esperada é https://sigep-5bpm-v13.bpmcoxim.workers.dev/. Só considerar disponível após testar.
 
