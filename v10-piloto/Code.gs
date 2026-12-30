@@ -500,7 +500,7 @@ function autenticarGateway_(x) {
   const props=PropertiesService.getScriptProperties();
   const secret=props.getProperty('SIGEP_GATEWAY_SECRET');
   if(!secret || !/^[a-f0-9]{64}$/.test(secret))throw new Error('Acesso negado');
-  if(!x || !Number.isSafeInteger(x.ts) || Math.abs(Date.now()-x.ts)>60000 || !/^[a-f0-9]{32}$/.test(x.nonce||'') || typeof x.payload!=='string' || x.payload.length>27000000 || !/^[a-f0-9]{64}$/.test(x.sig||''))throw new Error('Acesso negado');
+  if(!x || !Number.isSafeInteger(x.ts) || Math.abs(Date.now()-x.ts)>60000 || !/^[a-f0-9]{32}$/.test(x.nonce||'') || typeof x.payload!=='string' || x.payload.length>20000000 || !/^[a-f0-9]{64}$/.test(x.sig||''))throw new Error('Acesso negado');
   const raw=x.ts+'.'+x.nonce+'.'+x.payload;
   const sig=Utilities.computeHmacSha256Signature(raw,secret,Utilities.Charset.UTF_8).map(b=>((b+256)%256).toString(16).padStart(2,'0')).join('');
   if(!igual_(sig,x.sig))throw new Error('Acesso negado');
@@ -522,7 +522,6 @@ function doPost(e) {
     const envelope=JSON.parse(raw);
     autenticarGateway_(envelope);
     body=JSON.parse(envelope.payload);
-    if(envelope.payload.length>20000000&&body.method!=='anexarAssinado13')throw Error('Acesso negado');
   }catch(_){return resposta_({ok:false,error:'Acesso negado'});}
   try{
     const a=body.args;
@@ -1574,7 +1573,7 @@ function conferirAnexoEnvio13_(folder,id,status){
  const f=arquivo_(folder,id+'-assinado.pdf');
  if(!f||!status?.sha256)throw Error('Anexe o PDF assinado para encaminhamento.');
  const blob=f.getBlob();
- if(digestPdf13_(blob,20000000)!==status.sha256)throw Error('O PDF assinado arquivado diverge do anexo confirmado. Solicite conferência administrativa.');
+ if(digestPdf13_(blob)!==status.sha256)throw Error('O PDF assinado arquivado diverge do anexo confirmado. Solicite conferência administrativa.');
  const original=arquivo_(folder,id+'-original.pdf');
  if(!original||digestPdf13_(original.getBlob())===status.sha256)throw Error('PDF original ausente ou anexo idêntico ao original sem assinatura.');
  return {blob,sha256:status.sha256,tamanho:blob.getBytes().length};
@@ -1614,8 +1613,8 @@ function envioStatus13_(month,id){
 }
 function anexarAssinado13_(month,id,base64,confirmacao){
  verificarConta_(false);
- if(confirmacao!==true||typeof base64!=='string'||base64.length>26666668)throw Error('Selecione um PDF de até 20 MB para encaminhamento.');
- const blob=Utilities.newBlob(Utilities.base64Decode(base64),'application/pdf');const digest=digestPdf13_(blob,20000000);
+ if(confirmacao!==true||typeof base64!=='string'||base64.length>11184812)throw Error('Selecione um PDF de até 8 MB para encaminhamento.');
+ const blob=Utilities.newBlob(Utilities.base64Decode(base64),'application/pdf');const digest=digestPdf13_(blob);
  return exclusivo_(()=>{
   const p=pastas_(),a=parteArquivada13_(p,month,id),old=lerEnvio13_(a.folder,id);
   if(['simulado','enviado','envio_incerto','enviando'].includes(old.status))throw Error('Encaminhamento já registrado. Não substitua o anexo.');
@@ -1630,7 +1629,7 @@ function anexarAssinado13_(month,id,base64,confirmacao){
 }
 function baixarAssinado13_(month,id){
  verificarConta_(false);
- return exclusivo_(()=>{const p=pastas_(),a=parteArquivada13_(p,month,id),f=arquivo_(a.folder,id+'-assinado.pdf');if(!f)throw Error('PDF assinado não anexado.');return pdfResposta13_(f.getBlob(),nomePdf13_(a.entry).replace(/\.pdf$/,' - ASSINADO.pdf'),20000000);});
+ return exclusivo_(()=>{const p=pastas_(),a=parteArquivada13_(p,month,id),f=arquivo_(a.folder,id+'-assinado.pdf');if(!f)throw Error('PDF assinado não anexado.');return pdfResposta13_(f.getBlob(),nomePdf13_(a.entry).replace(/\.pdf$/,' - ASSINADO.pdf'));});
 }
 function simularEnvio13_(month,id,sha256=null){
  verificarConta_(false);
