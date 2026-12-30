@@ -500,9 +500,9 @@ function clienteNuvemSIGEP_() {
       preError='Documento já associado a outro nome. Confira os dados antes de continuar.';preNotify();return false;
     }
     // O preenchimento automático nunca modifica uma identificação já confirmada.
-    if(automatic&&confirmed&&!pending){preError='';preNotify();return;}
-    if(pending&&JSON.stringify(pending)===JSON.stringify(item)){preNotify();return;}
-    if(!pending&&confirmed&&JSON.stringify(confirmed)===JSON.stringify(item)){preError='';preNotify();return;}
+    if(automatic&&confirmed&&!pending){preError='';preNotify();return true;}
+    if(pending&&JSON.stringify(pending)===JSON.stringify(item)){preNotify();return true;}
+    if(!pending&&confirmed&&JSON.stringify(confirmed)===JSON.stringify(item)){preError='';preNotify();return true;}
     try{
       const raw=JSON.stringify({...item,dueAt:Date.now()+PRE_SEND_DELAY});
       localStorage.setItem(prePrefix+item.doc,raw);
