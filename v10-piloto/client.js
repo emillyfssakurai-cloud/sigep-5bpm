@@ -1039,7 +1039,7 @@ function clienteNuvemSIGEP_() {
 
   // Catálogo de chaves: gravações críticas confirmadas pelo servidor; cadastro local com fila de 60 s.
   const keyQueuePrefix=STORAGE_KEY+'-chaves-fila13-';
-  let keyData=null,keyBusy=false,keyTimer=null,keyError='',keySearch='',keyHistorySearch='';
+  let keyData=null,keyBusy=false,keyTimer=null,keyError='',keySearch='',keyHistorySearch='',keyRefreshedAt=0,keyHistoryNeedsRefresh=false;
   let keyHistoryYear='',keyHistoryMonth='',keyHistoryType='',keyHistoryResult=null,keyHistoryTimer=null,keyHistorySeq=0,keyHistoryLoading=false,keyHistoryError='';
   const keyHistoryCache=new Map();
   const keyNorm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();
@@ -1063,8 +1063,8 @@ function clienteNuvemSIGEP_() {
     if(!navigator.onLine)throw Error('Sem conexão para consultar as chaves.');
     const data=await rpc('chaves13Consultar');
     if(!data||!Array.isArray(data.viaturas)||!Array.isArray(data.abertos)||!Array.isArray(data.protocolos)||!data.resumo)throw Error('Resposta do protocolo inválida.');
-    if(keyData?.revision!==data.revision){keyHistoryCache.clear();keyHistoryResult=null;keyHistorySeq++;keyHistoryLoading=false;keyHistoryError='';}
-    keyData=data;return data;
+    if(keyData?.revision!==data.revision){keyHistoryCache.clear();keyHistoryResult=null;keyHistorySeq++;keyHistoryLoading=false;keyHistoryError='';keyHistoryNeedsRefresh=Boolean(keyHistorySearch.trim()||keyHistoryYear||keyHistoryMonth||keyHistoryType);}
+    keyData=data;keyRefreshedAt=Date.now();return data;
   }
   async function keyFlush(force=false){
     if(keyBusy||!navigator.onLine||closing||exitSaving&&!force)return false;
@@ -1098,7 +1098,7 @@ function clienteNuvemSIGEP_() {
   async function keyEnqueue(tipo,fields,delay=0){
     if(keyBusy||exitSaving||closing)throw Error('Aguarde a operação atual.');
     if(!s.resp?.trim()||!s.respMat?.trim()||!s.respGrad)throw Error('Identifique o Permanência na aba Serviço antes de registrar.');
-    const op={opId:newRecordId(),tipo,serviceId:localServiceId,...fields};
+    const op={opId:newRecordId(),tipo,serviceId:localServiceId,...fields,...(['retirar','devolver'].includes(tipo)?{em:new Date().toISOString()}: {})};
     const row={op,due:Date.now()+delay};
     localStorage.setItem(keyQueuePrefix+op.opId,JSON.stringify(row));
     if(localStorage.getItem(keyQueuePrefix+op.opId)!==JSON.stringify(row))throw Error('Não foi possível confirmar a gravação local.');
@@ -1262,7 +1262,7 @@ function clienteNuvemSIGEP_() {
     const type=keyField(host,'Movimentação (opcional)',keyHistoryType,['','Retirada','Devolução']);type.onchange=()=>{keyHistoryType=type.value;keyHistoryChanged();};
     host.append(keyButton('Pesquisar histórico completo',()=>{clearTimeout(keyHistoryTimer);keyHistoryYear=year.value.trim();return keyHistoryFetch(null);}));
     host.append(keyButton('Limpar filtros',()=>{keyHistorySearch=keyHistoryYear=keyHistoryMonth=keyHistoryType='';keyHistoryChanged();keyDraw();}));
-    const results=document.createElement('div');results.id='chaves13HistResultados';host.append(results);keyHistoryRender();
+    const results=document.createElement('div');results.id='chaves13HistResultados';host.append(results);keyHistoryRender();if(keyHistoryNeedsRefresh){keyHistoryNeedsRefresh=false;keyHistoryChanged();}
     if(id==='chaves13Busca'||id==='chaves13HistBusca'){const next=$(id);next?.focus();if(Number.isInteger(start))next?.setSelectionRange(start,start);}
   }
 
@@ -1312,7 +1312,12 @@ function clienteNuvemSIGEP_() {
   followupRows=function(state){return [...keyBaseFollowup(state),...keyReportRows(state)];};
 
   const keyOriginalRender=render;
-  render=function(){keyOriginalRender();if(tab==='Chaves de viaturas'){keyDraw();if(!keyData&&!keyBusy&&navigator.onLine)void keyFlush(false);}if(tab==='Checkout'){keyCheckoutDraw();if(!keyData&&!keyBusy&&navigator.onLine)void keyFlush(false);} };
+  function keyRefreshVisible(){
+    if(['Chaves de viaturas','Checkout'].includes(tab)&&!document.hidden&&!keyBusy&&!exitSaving&&!closing&&navigator.onLine&&(!keyData||Date.now()-keyRefreshedAt>=60000))void keyFlush(false);
+  }
+  render=function(){keyOriginalRender();if(tab==='Chaves de viaturas')keyDraw();if(tab==='Checkout')keyCheckoutDraw();keyRefreshVisible();};
+  setInterval(keyRefreshVisible,60000);
+  document.addEventListener('visibilitychange',keyRefreshVisible);
   window.addEventListener('storage',e=>{if(e.key?.startsWith(keyQueuePrefix)){keyDraw();keySchedule();}});
   window.addEventListener('online',()=>{void keyFlush(false)});
 
