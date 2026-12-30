@@ -200,7 +200,7 @@ function clienteNuvemSIGEP_() {
   // A fila de gravações fica separada do rascunho e só é descartada após confirmação.
   const prePrefix=STORAGE_KEY+'-pre-cadastro-';
   const preDBName=STORAGE_KEY+'-cache-catalogo';
-  let preCatalog={version:1,revision:-1,rows:[]},prePending=new Map(),preBusy=false,preAgain=false,preError='',preCacheWarning='',preRetryTimer=null,prePriorityKey='';
+  let preCatalog={version:1,revision:-1,rows:[]},prePending=new Map(),preBusy=false,preAgain=false,preError='',preCacheWarning='',preRetryTimer=null,prePriorityKey='',preLastDoc='',preLastName='';
   function preNorm(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim().replace(/\s+/g,' ')}
   function preItem(p){
     if(!p||typeof p!=='object')return null;
@@ -247,7 +247,10 @@ function clienteNuvemSIGEP_() {
   function preStatus(){
     const el=$('preCadastroStatus');if(!el)return;
     const n=prePending.size;
-    el.textContent=preError?preError+(n?' ('+n+' pré-cadastro(s) aguardando confirmação.)':''):n?n+' pré-cadastro(s) aguardando confirmação no Drive.':preCacheWarning;
+    const confirmed=preCatalog.rows.find(p=>p.doc===preLastDoc&&preNorm(p.nome)===preLastName);
+    const pending=prePending.has(preLastDoc);
+    el.style.color=preError?'#9c343b':pending||n?'#805600':confirmed?'#19753b':'';
+    el.textContent=preError?preError+(n?' ('+n+' pré-cadastro(s) aguardando confirmação.)':''):pending||n?'Pré-cadastro salvo no navegador — aguardando confirmação no Drive.':confirmed?'Pré-cadastro confirmado no Drive.':preCacheWarning;
   }
   function preNotify(){
     preStatus();if(typeof atualizarSugestoesPreCadastro==='function')atualizarSugestoesPreCadastro();
@@ -310,7 +313,8 @@ function clienteNuvemSIGEP_() {
   preCadastroBuscarLocal=preLocalSearch;
   preCadastroAtualizarStatus=preStatus;
   preCadastroRegistrar=(p,automatic=false)=>{
-    const item=preItem(p);if(!item)return;
+    const item=preItem(p);if(!item){preError='Para o pré-cadastro, confira o formato do nome e do documento de teste.';preNotify();return;}
+    preLastDoc=item.doc;preLastName=preNorm(item.nome);
     // Documento é a chave: homônimos com documentos diferentes são pessoas distintas.
     const confirmed=preCatalog.rows.find(r=>r.doc===item.doc),pending=prePending.get(item.doc);
     const existing=confirmed||pending;
@@ -318,9 +322,9 @@ function clienteNuvemSIGEP_() {
       preError='Documento já associado a outro nome. Confira os dados antes de continuar.';preNotify();return;
     }
     // O preenchimento automático nunca modifica uma identificação já confirmada.
-    if(automatic&&confirmed)return;
-    if(pending&&JSON.stringify(pending)===JSON.stringify(item))return;
-    if(!pending&&confirmed&&JSON.stringify(confirmed)===JSON.stringify(item))return;
+    if(automatic&&confirmed&&!pending){preError='';preNotify();return;}
+    if(pending&&JSON.stringify(pending)===JSON.stringify(item)){preNotify();return;}
+    if(!pending&&confirmed&&JSON.stringify(confirmed)===JSON.stringify(item)){preError='';preNotify();return;}
     try{
       localStorage.setItem(prePrefix+item.doc,JSON.stringify(item));prePriorityKey=prePrefix+item.doc;
       prePending.set(item.doc,item);preError='';preNotify();void syncPreCatalog(true);
@@ -876,7 +880,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.6';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.7';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
