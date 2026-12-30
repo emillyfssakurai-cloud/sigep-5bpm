@@ -25,7 +25,9 @@ function moduloPassagemSIGEP_() {
   }
   function proximo(state) {
     const nova = blank();
-    // O próximo turno só recebe datas e horários ao assumir o serviço.
+    // Preencher a previsão do turno seguinte, sem registrar sua assunção.
+    const previsto=sigepProximoPeriodo_(state);
+    if(previsto)Object.assign(nova,previsto,{periodoManual13:false,periodoPrevisto13:true});
     // Reutiliza a identificação confirmada na passagem; a graduação pode ser corrigida manualmente.
     Object.assign(nova,{anterior:state.resp||'',anteriorMat:state.respMat||'',anteriorGrad:state.respGrad||'',resp:state.prox||'',respMat:state.proxMat||'',respGrad:state.proxGrad||''});
     const atual = origem(state);
