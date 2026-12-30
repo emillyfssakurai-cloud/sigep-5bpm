@@ -533,6 +533,7 @@ function doPost(e) {
       case 'listarPreCadastros': if(a.length!==1)throw Error('Argumentos inválidos.');result=listarPreCadastros_(...a);break;
       case 'buscarPreCadastro': if(a.length!==1)throw Error('Argumentos inválidos.');result=buscarPreCadastro_(...a);break;
       case 'salvarPreCadastro': if(a.length!==1)throw Error('Argumentos inválidos.');result=salvarPreCadastro_(...a);break;
+      case 'chaves13PreFrota': if(a.length!==0)throw Error('Argumentos inválidos.');result=chaves13PreFrota_();break;
       case 'chaves13Consultar': if(a.length!==0)throw Error('Argumentos inválidos.');result=chaves13Consultar_();break;
       case 'chaves13Historico': if(a.length!==1)throw Error('Argumentos inválidos.');result=chaves13Historico_(a[0]);break;
       case 'chaves13Operar': if(a.length!==1)throw Error('Argumentos inválidos.');result=chaves13Operar_(a[0]);break;
@@ -1013,6 +1014,45 @@ function chaves13Viatura_(x){
  const placa=chaves13Placa_(x.placa);
  if(!/^[A-Z0-9]{3,12}$/.test(placa))throw Error('Placa inválida.');
  return {id:chaves13Id_(x.id),prefixo:chaves13Texto_(x.prefixo,50,true).toUpperCase(),placa,modelo:chaves13Texto_(x.modelo,100,true),secao:chaves13Texto_(x.secao,100,true),vinculo,unidade:vinculo==='bpm'?'5º BPM':chaves13Texto_(x.unidade,120,true),motivo:vinculo==='outra'?chaves13Texto_(x.motivo,200):'',guarda:chaves13Texto_(x.guarda,120,true),obs:chaves13Texto_(x.obs,1000)};
+}
+// A relação de frota é mantida separada do cadastro ativo, em arquivo privado do Drive.
+function chaves13PreFrotaValidar_(x){
+ if(x?.version!==1||!['homologacao','producao'].includes(x.ambiente)||!Array.isArray(x.rows)||!x.rows.length||x.rows.length>500)throw Error('Relação de pré-cadastro inválida.');
+ const campos=['quadro','prefixo','placa','identificadorOriginal','modelo','secao','vinculacao','statusFrota','situacaoChave','guarda','proposta','observacoes'];
+ const rows=x.rows.map(r=>{
+  if(!Number.isSafeInteger(r.numero)||r.numero<1||r.numero>999999)throw Error('Identificador de origem inválido.');
+  if(!['QAP','Baixada','Baixar','Não informado'].includes(r.statusFrota))throw Error('Situação da frota inválida.');
+  const item={numero:r.numero};
+  for(const k of campos)item[k]=chaves13Texto_(r[k],k==='observacoes'?1000:250,k==='identificadorOriginal');
+  if(r.pagina!==undefined&&(!Number.isSafeInteger(r.pagina)||r.pagina<1))throw Error('Página de origem inválida.');
+  item.pagina=r.pagina||null;
+  // A fonte não comprova a localização física de nenhuma chave.
+  item.situacaoChave='Não conferida';
+  return item;
+ });
+ if(new Set(rows.map(r=>r.numero)).size!==rows.length)throw Error('Identificadores de origem duplicados.');
+ const placas=rows.filter(r=>r.placa).map(r=>chaves13Placa_(r.placa));
+ if(new Set(placas).size!==placas.length)throw Error('Placas duplicadas na relação de pré-cadastro.');
+ return {version:1,ambiente:x.ambiente,origem:chaves13Texto_(x.origem,200,true),rows};
+}
+function chaves13PreFrota_(){
+ verificarConta_(false);
+ return exclusivo_(()=>{
+  const id=PropertiesService.getScriptProperties().getProperty('SIGEP_FROTA_PRECADASTRO_FILE_ID');
+  if(!id)return {rows:[],configurado:false};
+  const raiz=raizTeste_(),f=DriveApp.getFileById(id),parents=f.getParents();
+  if(!parents.hasNext()||parents.next().getId()!==raiz.getId()||parents.hasNext()||f.isTrashed())throw Error('Relação de frota fora da pasta autorizada.');
+  if(f.getSize()>1000000)throw Error('Arquivo de pré-cadastro grande demais.');
+  const data=chaves13PreFrotaValidar_(JSON.parse(f.getBlob().getDataAsString('UTF-8')));
+  if(data.ambiente!=='homologacao')throw Error('Dados reais não podem ser carregados na homologação.');
+  return {...data,configurado:true};
+ });
+}
+function conferirPreCadastroFrotaSIGEP13(){
+ verificarConta_(true);
+ const data=chaves13PreFrota_();
+ const resumo={configurado:data.configurado,total:data.rows.length,semPrefixo:data.rows.filter(r=>!r.prefixo).length,aConferir:data.rows.filter(r=>r.vinculacao==='A confirmar').length};
+ console.log(JSON.stringify(resumo));return resumo;
 }
 function chaves13Militar_(x){
  return {nome:chaves13Texto_(x?.nome,120,true),matricula:chaves13Texto_(x?.matricula,40,true),graduacao:chaves13Texto_(x?.graduacao,40,true)};
