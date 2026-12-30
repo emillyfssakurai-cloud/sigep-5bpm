@@ -29,6 +29,11 @@ test('senha incorreta sem bloqueio por quantidade de tentativas e origem inváli
   assert.equal((await worker.fetch(login(),env)).status,303);
   assert.equal((await worker.fetch(login(env.SIGEP_ACCESS_PASSWORD,{headers:{Origin:'https://example.test'}}),env)).status,403);
 });
+test('senha de homologação com seis caracteres é aceita; cinco não configura acesso',async()=>{
+  const short={...env,SIGEP_ACCESS_PASSWORD:'aB7!xQ'};
+  assert.equal((await worker.fetch(login(short.SIGEP_ACCESS_PASSWORD),short)).status,303);
+  assert.equal((await worker.fetch(req('/'),{...env,SIGEP_ACCESS_PASSWORD:'aB7!x'})).status,503);
+});
 test('senha correta: sessão segura e acesso autenticado',async()=>{
   const r=await worker.fetch(login(),env);assert.equal(r.status,303);
   const sc=r.headers.get('Set-Cookie');assert.match(sc,/Secure; HttpOnly; SameSite=Strict; Max-Age=34560000/);
