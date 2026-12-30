@@ -74,17 +74,16 @@ function sigepDataSomar_(date,days){
   d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);
 }
 function sigepPeriodoTurno_(ini,turno){
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(ini)||!['1','2'].includes(turno))throw Error('Período inválido.');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(ini)||!['1','2','24'].includes(turno))throw Error('Período inválido.');
   sigepDataSomar_(ini,0);
-  return {ini,turno,hi:turno==='1'?'08:00':'20:00',fim:turno==='1'?ini:sigepDataSomar_(ini,1),hf:turno==='1'?'20:00':'08:00'};
+  return {ini,turno,hi:turno==='2'?'20:00':'08:00',fim:turno==='1'?ini:sigepDataSomar_(ini,1),hf:turno==='1'?'20:00':'08:00'};
 }
 function sigepProximoPeriodo_(state){
-  // Usar o término planejado do turno anterior apenas para escalas padrão.
+  // A sugestão depende da escala encerrada, nunca da hora de abertura do navegador.
   try{
-    const previous=sigepPeriodoTurno_(state.ini,state.turno);
-    if(['ini','hi','fim','hf'].every(k=>previous[k]===state[k]))return sigepPeriodoTurno_(previous.fim,state.turno==='1'?'2':'1');
-  }catch(_){}
-  return null;
+    if(!['1','2','24'].includes(state.turno))return null;
+    return sigepPeriodoTurno_(state.fim,state.turno==='1'?'2':'1');
+  }catch(_){return null;}
 }
 function sigepPeriodoVazio_(state){
   return ['ini','hi','fim','hf','turno','num','resp','respMat','respGrad','anterior','anteriorMat','anteriorGrad','prox','proxMat','proxGrad','assumidoEm','mat','pes','alt','observacao','pendencias','providencia'].every(k=>!String(state[k]??'').trim())&&
@@ -134,7 +133,8 @@ function sigepModeloDoc_(value){const t=sigepObservacoesDoc_().find(x=>x[0]===va
 
 const serviceShifts=new Map([
   ['1',{label:'1º turno',start:'08:00',end:'20:00',overnight:false}],
-  ['2',{label:'2º turno',start:'20:00',end:'08:00',overnight:true}]
+  ['2',{label:'2º turno',start:'20:00',end:'08:00',overnight:true}],
+  ['24',{label:'24 horas',start:'08:00',end:'08:00',overnight:true}]
 ]);
 function followingDate(date){
   if(!date)return '';
@@ -158,47 +158,43 @@ function shiftRange(a){
 function shiftFields(){
   const options=[['','Selecione o turno'],...Array.from(serviceShifts,([id,shift])=>[id,shift.label])];
   return field('Data de início do turno','ini','date')
-    +'<div class="field"><label for="f-turno">Turno de serviço</label><select id="f-turno" onchange="set(\'turno\',this.value)">'+options.map(([id,label])=>'<option value="'+id+'"'+(id===s.turno?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></div>'
+    +'<div class="field"><label for="f-turno">Turno de serviço</label><select id="f-turno" onchange="selecionarTurnoSIGEP(this.value)">'+options.map(([id,label])=>'<option value="'+id+'"'+(id===s.turno?' selected':'')+'>'+esc(label)+'</option>').join('')+'</select></div>'
     +field('Hora inicial','hi','time')+field('Data final','fim','date')+field('Hora final','hf','time');
 }
 const sigepCamposPeriodo13=['ini','hi','fim','hf','turno'];
-function set(k,v){s[k]=v;if(sigepCamposPeriodo13.includes(k)&&!s.assumidoEm)s.periodoManual13=true;save()}
-function sigepPeriodoAssuncao13(state,instant){
-  // Rascunhos da versão anterior com período padrão não são uma assunção.
-  const temPeriodo=sigepCamposPeriodo13.some(k=>String(state[k]||'').trim());
-  const legadoManual=temPeriodo&&!sigepProximoPeriodo_(state);
-  if(state.periodoManual13===true||(state.periodoManual13===undefined&&legadoManual))
-    return Object.fromEntries(sigepCamposPeriodo13.map(k=>[k,state[k]||'']));
-  // O período previsto na passagem é mostrado, mas a assunção confere o horário atual.
-  return sigepPeriodo_(instant);
+function set(k,v){
+  const anoAnterior=String(s.ini||'').slice(0,4);
+  s[k]=v;
+  if(k==='ini'&&v&&serviceShifts.has(s.turno)){
+    const prev=sigepPeriodoTurno_(v,s.turno);
+    s.fim=prev.fim;
+    if(anoAnterior&&anoAnterior!==v.slice(0,4))s.num='';
+    const campo=$('f-fim');if(campo)campo.value=s.fim;
+    const numero=$('f-num');if(numero)numero.value=s.num;
+  }
+  if(sigepCamposPeriodo13.includes(k)&&!s.assumidoEm)s.periodoManual13=true;
+  save();
+}
+function selecionarTurnoSIGEP(turno){
+  if(!serviceShifts.has(turno)){s.turno='';save();render();return;}
+  const ini=s.ini||sigepAgora_().data;
+  Object.assign(s,sigepPeriodoTurno_(ini,turno),{periodoManual13:true,periodoPrevisto13:false});
+  save();render();
+}
+function sigepPeriodoAssuncao13(state){
+  // Confirmar exclusivamente o período preenchido; não comparar com o relógio.
+  return Object.fromEntries(sigepCamposPeriodo13.map(k=>[k,state[k]||'']));
 }
 let sigepAposAssumir13=()=>{};
 function assumirServicoSIGEP(){
   if(s.assumidoEm)return;
   if(!s.resp?.trim()||!s.respMat?.trim()||!s.respGrad)return alert('Confira a identificação do responsável.');
-  const instante=new Date(),automatico=sigepPeriodoAssuncao13(s,instante);
-  let periodo=automatico,manterPrevisto=false;
-  if(s.periodoPrevisto13===true&&s.periodoManual13!==true&&!sigepCamposPeriodo13.every(k=>s[k]===automatico[k])){
-    const previsto=Object.fromEntries(sigepCamposPeriodo13.map(k=>[k,s[k]||'']));
-    if(!confirm('O horário atual corresponde ao '+automatico.turno+'º turno ('+automatico.ini+' '+automatico.hi+'), diferente do próximo turno previsto na passagem ('+previsto.ini+' '+previsto.hi+').\nOK: manter o período previsto.\nCancelar: voltar para conferir ou selecionar o período automático.'))return;
-    periodo=previsto;manterPrevisto=true;
-  }
-  if(!periodo.ini||!periodo.fim||!periodo.hi||!periodo.hf||!serviceShifts.has(periodo.turno))return alert('Complete o período manual ou escolha usar o período automático ao assumir.');
+  const periodo=sigepPeriodoAssuncao13(s);
+  if(!periodo.ini||!periodo.fim||!periodo.hi||!periodo.hf||!serviceShifts.has(periodo.turno))return alert('Selecione o turno e confira as datas e horários.');
   if(periodo.ini+'T'+periodo.hi>=periodo.fim+'T'+periodo.hf)return alert('O horário final deve ser posterior ao inicial.');
-  if(!confirm('Assumir o '+periodo.turno+'º turno?\n'+periodo.ini+' '+periodo.hi+' até '+periodo.fim+' '+periodo.hf+'\nConfira o período antes de confirmar.'))return;
-  // Se a confirmação atravessar 08h/20h, não confirmar silenciosamente outro período.
-  const confirmado=new Date(),final=manterPrevisto?periodo:sigepPeriodoAssuncao13(s,confirmado);
-  if(!sigepCamposPeriodo13.every(k=>final[k]===periodo[k]))return alert('O horário mudou durante a confirmação. Clique em Assumir serviço novamente para conferir o período atualizado.');
-  const anoAnterior=String(s.ini||'').slice(0,4);
-  if(anoAnterior&&anoAnterior!==periodo.ini.slice(0,4))s.num='';
-  Object.assign(s,periodo,{assumidoEm:confirmado.toISOString(),periodoPrevisto13:false});
+  if(!confirm('Assumir serviço — '+shiftLabel(periodo)+'?\n'+periodo.ini+' '+periodo.hi+' até '+periodo.fim+' '+periodo.hf+'\nConfira o período antes de confirmar.'))return;
+  Object.assign(s,periodo,{assumidoEm:new Date().toISOString(),periodoPrevisto13:false});
   if(save()){render();void sigepAposAssumir13();}
-}
-function aplicarPeriodoSugeridoSIGEP(){
-  if(s.assumidoEm)return alert('Serviço já assumido. Ajuste os horários manualmente, se necessário.');
-  if(!confirm('Usar o período automático somente ao assumir o serviço? Os demais registros serão mantidos.'))return;
-  for(const k of sigepCamposPeriodo13)s[k]='';
-  s.periodoManual13=false;s.periodoPrevisto13=false;save();render();
 }function sr(i,k,v){s.rot[i][k]=v;save()}function sp(i,k,v){captureDraft();const p=s.people[i];if(k==='saida'){if(!confirm('Confirmar correção manual da saída?'))return render();const old={hora:p.saida||'',data:p.saidaData||''};let data=p.saidaData||sigepAgora_().data;if(v){const d=prompt('Data da saída (AAAA-MM-DD):',data);if(!d||!/^\d{4}-\d{2}-\d{2}$/.test(d))return render();data=d;}p.correcoes=[...(p.correcoes||[]),{campo:'saida',anterior:old,novo:{hora:v,data:v?data:''},em:new Date().toISOString(),responsavel:militaryIdentity(s.respGrad,s.resp,s.respMat)}];p.saidaData=v?data:'';p.saidaHerdada=false;p.saidaRegistradaEm=new Date().toISOString();}p[k]=v;save();render()}function sd(i,k,v){s.docs[i][k]=v;save();refreshDocStats()}function go(t){if(t!==tab)milRememberVisible();if(tab==='Pessoas'&&t!=='Pessoas')salvarPreCadastroDoFormulario();captureDraft();if(auto)persist();tab=t;render();window.scrollTo(0,0)}const nav=['Início','Serviço','Rotina','Pessoas','Documentos','Chaves de viaturas','Alterações','Checkout','Finalizar','Histórico'];function field(label,k,type='text',full=false){return `<div class="field ${full?'wide':''}"><label for="f-${k}">${label}</label>${type==='textarea'?`<textarea id="f-${k}" oninput="set('${k}',this.value)">${esc(s[k])}</textarea>`:`<input autocomplete="off" id="f-${k}" type="${type}" value="${esc(s[k])}" oninput="set('${k}',this.value)">`}</div>`}function entry(label,id,type='text',val=''){return `<div class="field"><label for="${id}">${label}</label><input autocomplete="off" id="${id}" type="${type}" value="${esc(val)}"></div>`}function select(label,id,options){return `<div class="field"><label for="${id}">${label}</label><select id="${id}">${options.map(([v,l])=>`<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select></div>`}const rankChoices=['Subten PM','1º Sgt PM','2º Sgt PM','3º Sgt PM','Cb PM','Sd PM','Al Sd PM','Al Cb PM','Al Sgt PM'];
 const visitorRankChoices=['Cel PM','Ten Cel PM','Maj PM','Cap PM','1º Ten PM','2º Ten PM','Asp Of PM','Al Of PM',...rankChoices];
 function rankOptions(current='',militaryVisitor=false){const v=String(current??'').trim(),ranks=militaryVisitor?visitorRankChoices:rankChoices;const choices=[['',militaryVisitor?'Selecione o posto / graduação':'Selecione a graduação'],...ranks.map(r=>[r,r])];if(v&&!ranks.includes(v))choices.push([v,v+' (registro anterior)']);return choices}
@@ -542,7 +538,7 @@ function docCounts(){return [sigepRecebidos_(s).length,s.docs.filter(d=>d.situac
 function docStats(){return '<div class="stats" id="docStats" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin-bottom:14px">'+['Recebidos no turno','Entregues no turno','Pendentes anteriores','Aguardando entrega'].map((label,i)=>'<div class="stat">'+label+'<b>'+docCounts()[i]+'</b></div>').join('')+'</div>'}
 function refreshDocStats(){const host=$('docStats');if(host)host.querySelectorAll('b').forEach((el,i)=>el.textContent=docCounts()[i])}
 function render(){ preCadastroAtivo=false;militarAtivo=''; $('nav').innerHTML=nav.map(n=>`<button class="${tab===n?'active':''}" onclick="go('${n}')">${n}</button>`).join('');let h='';if(tab==='Início')h=homeDashboard();
-if(tab==='Serviço')h=panel('Identificação da Parte Diária',`<p class="muted">O próximo turno padrão será preenchido na passagem de serviço. Ao clicar em Assumir serviço, confira a previsão e o horário atual de Mato Grosso do Sul. Você pode ajustar o período manualmente. Abrir o sistema ou mudar de horário não altera um serviço já assumido.</p><div class="fields">${field('Número da Parte Diária (sem o ano)','num')}${rankField('Posto / graduação do permanência responsável','respGrad')}${milCampo('Nome completo do permanência responsável','resp')}${milCampo('Matrícula do permanência responsável','respMat')}${shiftFields()}${rankField('Posto / graduação do militar anterior','anteriorGrad')}${milCampo('Assumi o serviço de (nome)','anterior')}${milCampo('Matrícula do militar anterior (opcional)','anteriorMat')}</div><div class="actions">${s.assumidoEm?'<p class="notice">Assunção registrada neste serviço.</p>':'<button type="button" class="secondary" onclick="aplicarPeriodoSugeridoSIGEP()">Usar período automático ao assumir</button><button type="button" onclick="assumirServicoSIGEP()">Assumir serviço</button>'}</div>`);
+if(tab==='Serviço')h=panel('Identificação da Parte Diária',`<p class="muted">O próximo turno é sugerido conforme o serviço anterior. Selecione 1º turno, 2º turno ou 24 horas; os horários padrão serão preenchidos automaticamente e poderão ser ajustados manualmente. Ao assumir, confira o período informado. O relógio não altera o turno.</p><div class="fields">${field('Número da Parte Diária (sem o ano)','num')}${rankField('Posto / graduação do permanência responsável','respGrad')}${milCampo('Nome completo do permanência responsável','resp')}${milCampo('Matrícula do permanência responsável','respMat')}${shiftFields()}${rankField('Posto / graduação do militar anterior','anteriorGrad')}${milCampo('Assumi o serviço de (nome)','anterior')}${milCampo('Matrícula do militar anterior (opcional)','anteriorMat')}</div><div class="actions">${s.assumidoEm?'<p class="notice">Assunção registrada neste serviço.</p>':' <button type="button" onclick="assumirServicoSIGEP()">Assumir serviço</button>'}</div>`);
 if(tab==='Rotina')h=panel('1. Rotina do serviço (Checklist)',`<p class="form-instruction">A rotina do serviço consiste em um checklist das atividades que deverão ser realizadas pelo Permanência durante o turno, permitindo acompanhar o cumprimento das tarefas, registrar observações e identificar eventuais pendências.</p><div class="scroll"><table class="routine-checklist"><thead><tr><th style="width:39%">Atividade</th><th style="width:23%">Situação</th><th style="width:38%">Observações</th></tr></thead><tbody>${s.rot.map((r,i)=>`<tr><td style="font-size:13px;font-weight:600">${activities[i]}</td><td><select aria-label="Situação da atividade ${i+1}" onchange="sr(${i},'status',this.value)">${['','C','P','NA'].map(v=>`<option ${v===r.status?'selected':''} value="${v}">${({C:'Cumprida',P:'Pendente',NA:'Não aplicável'})[v]||'Selecione'}</option>`).join('')}</select></td><td><textarea rows="3" aria-label="Observações da atividade ${i+1}" style="min-height:75px;resize:vertical" oninput="resizeRoutineObs(this);sr(${i},'obs',this.value)">${esc(r.obs)}</textarea></td></tr>`).join('')}</tbody></table></div>`);
 if(tab==='Pessoas')h=panel('2. Entrada e saída de pessoas',`<p class="form-instruction">O Permanência deverá controlar e registrar a entrada e a saída de visitantes, prestadores de serviço e militares de outras unidades, conferindo a identificação, o destino e a autorização de ingresso, realizando a checagem obrigatória no CADG e garantindo o controle da entrega e da devolução dos crachás.</p><p class="muted">Conforme o modelo: V (visitante), PS (prestador de serviço), PM (militar de outra unidade). Consulta ao SIGO somente para V e PS, pelos meios institucionais autorizados. Indique a autorização de ingresso. A checagem no CADG é uma confirmação manual separada, pelos meios autorizados; não há integração nem decisão automática de ingresso.</p><div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin-bottom:14px"><div class="stat">Total de ingressos<b>${sigepIngressos_(s).length}</b></div><div class="stat">Visitantes<b>${sigepIngressos_(s).filter(p=>p.cat==='V').length}</b></div><div class="stat">Prestadores<b>${sigepIngressos_(s).filter(p=>p.cat==='PS').length}</b></div><div class="stat">Militares<b>${sigepIngressos_(s).filter(p=>p.cat==='PM').length}</b></div><div class="stat">Saídas não registradas<b>${s.people.filter(p=>!p.saida).length}</b></div><div class="stat">Saídas neste turno<b>${s.people.filter(p=>p.saida&&!p.saidaHerdada).length}</b></div></div><p class="muted">Cadastre uma pessoa por vez. O total aumenta automaticamente após registrar a entrada. Em seguida, preencha o próximo cadastro.</p>${drafts.Pessoas?.length>1?`<p class="notice">Há ${drafts.Pessoas.length} cadastros em edição recuperados da versão anterior. Registre ou descarte cada um para avançar.</p>`:''}<div id="personForms" class="person-forms">${personForm(0)}</div><p id="preCadastroStatus" class="muted" role="status" aria-live="polite"></p><details id="preCadastroFicha" hidden style="margin:0 0 12px;padding:10px 14px;border:1px solid #92c9a3;border-radius:8px;background:#f0f8f2;color:#19753b"><summary style="cursor:pointer;font-weight:600" id="preCadastroFichaTitulo">Ver pré-cadastro</summary><div id="preCadastroFichaDados" style="padding-top:10px"></div></details><p class="muted">Registre somente o resultado da checagem e, se houver alteração, a informação estritamente necessária e as providências autorizadas. Não transcreva antecedentes, dados de terceiros ou informações sigilosas do CADG.</p><div class="actions"><button onclick="addPerson()">Registrar entrada</button><button class="secondary" onclick="discardDraft()">Limpar cadastro em edição</button></div><h3>Registros do serviço (${s.people.length})</h3><div class="scroll"><table><thead><tr><th>Nome / categoria</th><th>Destino / autorização</th><th>Crachá</th><th>Entrada</th><th>Saída</th><th>Devolução</th><th>Checagem CADG</th><th>Ação</th></tr></thead><tbody>${s.people.map((p,i)=>`<tr data-sigep-id="${esc(p._sigepId)}"><td>${esc(personName(p))} · ${esc(p.cat)}<br><small>${esc(p.doc)} ${esc(p.placa)}</small>${p.prestacao?`<br><small>${esc(p.prestacao)}</small>`:''}</td><td><input aria-label="Destino / autorização" value="${esc(p.destino)}" onchange="sp(${i},'destino',this.value)"></td><td>${esc(p.cracha)}</td><td>${esc(sigepDataHora_(p.entradaData,p.entrada))}${p.herdado?'<br><small>Recebido de turno anterior</small>':''}</td><td><input autocomplete="off" type="time" aria-label="Saída" value="${esc(p.saida)}" onchange="sp(${i},'saida',this.value)">${!p.saida?`<button onclick="sigepRegistrarSaida_(${i})">Saída agora</button>`:''}</td><td><select aria-label="Devolução" onchange="sp(${i},'devolucao',this.value)">${['','Sim','Não','NA'].map(v=>`<option ${v===p.devolucao?'selected':''}>${v}</option>`).join('')}</select></td><td>${esc(cadgLabel(p))}<br><small>${esc(p.cadgHora||'')} ${esc(p.cadgObs||'')}</small>${`<button class="secondary" onclick="confirmCadg(${i})">${cadgNeedsReview(p)?'Informar resultado':'Atualizar checagem'}</button>`}</td><td><button class="secondary" onclick="remove('people',${i})">Excluir</button></td></tr>`).join('')}</tbody></table></div>`);
 if(tab==='Documentos')h=panel('3. Protocolo de documentos oficiais',`<p class="form-instruction">O Permanência deverá realizar o controle e o registro de todos os documentos oficiais recebidos durante o serviço, garantindo a correta identificação, o número do protocolo, o encaminhamento ao setor responsável e a conferência do recebimento, registrando eventuais pendências para conhecimento do seu substituto.</p>${docStats()}<div class="fields">${entry('Data de recebimento','ddata','date',sigepAgora_().data)}${entry('Hora automática','dh','time',sigepAgora_().hora)}${entry('Remetente / identificação','dr')}${entry('Tipo de documento','dn')}${entry('Número do protocolo','dproto')}${entry('Destinatário / setor','dd')}${select('Situação','ds',[['Recebido','Recebido — aguardando entrega'],['Pendente','Pendente']])}${entry('Aos cuidados de','dcuidados')}${entry('Local de guarda','dlocal')}${entry('Previsão de entrega','dprev','date')}${select('Texto padrão de observações','dmodelo',sigepObservacoesDoc_()).replace('<select ','<select onchange="sigepModeloDoc_(this.value)" ')}<div class="field wide"><label for="dobs">Observações e providências adotadas</label><textarea id="dobs" rows="3"></textarea></div></div><div class="actions"><button onclick="addDoc()">Adicionar documento</button><button class="secondary" onclick="discardDraft()">Limpar cadastro em edição</button></div><h3>Documentos registrados (${s.docs.length})</h3><div class="scroll"><table><thead><tr><th>Hora</th><th>Remetente</th><th>Tipo de documento</th><th>Nº do protocolo</th><th>Setor</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${s.docs.map((d,i)=>`<tr data-sigep-id="${esc(d._sigepId)}"><td>${esc(sigepDataHora_(d.data,d.hora))}${d.herdado?'<br><small>Turno anterior</small>':''}</td><td>${esc(d.remetente)}</td><td>${esc(d.documento)}</td><td>${esc(d.protocolo||'—')}</td><td>${esc(d.destino)}<br>${esc(d.cuidados||'')}<br>${esc(d.local||'')}<br>${esc(d.previsao||'')} ${sigepDocAberto_(d)&&d.previsao?(d.previsao<sigepAgora_().data?'— Vencido':d.previsao===sigepAgora_().data?'— Entrega hoje':''):''}<br>${esc(d.obs||'')}</td><td>${esc(d.situacao)}<br>${esc(sigepDataHora_(d.entregaData,d.entregaHora))}<br>${esc(d.entregueA||'')}</td><td>${sigepDocAberto_(d)?`<button class="secondary" onclick="sigepEntregarDoc_(${i})">Registrar entrega</button>`:''}</td></tr>`).join('')}</tbody></table></div>`);
