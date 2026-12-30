@@ -1069,7 +1069,9 @@ function chaves13Viatura_(x){
  if(!['bpm','outra'].includes(vinculo))throw Error('Informe a vinculação da viatura.');
  const placa=chaves13Placa_(x.placa);
  if(!/^[A-Z0-9]{3,12}$/.test(placa))throw Error('Placa inválida.');
- return {id:chaves13Id_(x.id),prefixo:chaves13Texto_(x.prefixo,50).toUpperCase(),placa,modelo:chaves13Texto_(x.modelo,100,true),secao:chaves13Texto_(x.secao,100),vinculo,unidade:vinculo==='bpm'?'5º BPM':chaves13Texto_(x.unidade,120,true),motivo:vinculo==='outra'?chaves13Texto_(x.motivo,200):'',guarda:chaves13Texto_(x.guarda||'Permanência',120),obs:chaves13Texto_(x.obs,1000)};
+ const rodas=x.rodas==null||x.rodas===''?'':String(x.rodas);
+ if(!['','2','4'].includes(rodas))throw Error('Selecione 2 ou 4 rodas.');
+ return {id:chaves13Id_(x.id),prefixo:chaves13Texto_(x.prefixo,50).toUpperCase(),placa,rodas,modelo:chaves13Texto_(x.modelo,100,true),secao:chaves13Texto_(x.secao,100),vinculo,unidade:vinculo==='bpm'?'5º BPM':chaves13Texto_(x.unidade,120,true),motivo:vinculo==='outra'?chaves13Texto_(x.motivo,200):'',guarda:chaves13Texto_(x.guarda||'Permanência',120),obs:chaves13Texto_(x.obs,1000)};
 }
 // A relação de frota é mantida separada do cadastro ativo, em arquivo privado do Drive.
 function chaves13PreFrotaValidar_(x){
