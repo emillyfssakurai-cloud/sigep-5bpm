@@ -70,7 +70,6 @@ export default {
         const result=await tryLogin(request,env,ORIGIN);
         if(result.status===303)return redirect("/",result.cookie);
         if(result.status===401)return login("Senha incorreta.",401);
-        if(result.status===429)return login("Muitas tentativas. Aguarde um minuto e tente novamente.",429);
         return reply("Solicitação não permitida.",result.status);
       }
       if(url.pathname==="/sair"){
