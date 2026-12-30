@@ -1,7 +1,7 @@
 // SIGEP 11 — publicação direta para demonstração. Somente dados fictícios.
 const CONTA_SIGEP = String(PropertiesService.getScriptProperties().getProperty('SIGEP_OWNER_EMAIL') || '').toLowerCase();
 const PASTAS_SIGEP = ['01 – Serviço em andamento','02 – Histórico de serviços encerrados','03 – Partes Diárias – Word','04 – Backups de segurança'];
-const NOME_RAIZ = 'TESTE SIGEP 10';
+const NOME_RAIZ = 'TESTE SIGEP 13';
 const ESTADO_ARQ = 'estado-atual.json';
 
 function verificarConta_(interativo) {
@@ -354,6 +354,44 @@ function gravarImutavel_(pasta,nome,blob) {
   }
   return pasta.createFile(blob.setName(nome));
 }
+
+function numeroParteValor13_(value){
+ const m=/^(\d{1,8})(?:\s*[/_-]\s*\d{4})?$/.exec(String(value||'').trim());
+ return m&&Number(m[1])>0?Number(m[1]):null;
+}
+function numerosAno13_(p,year){
+ const out=new Set();
+ for(let n=1;n<=12;n++){
+  const month=year+'-'+String(n).padStart(2,'0'),folder=pastaMes_(p[1],month,false);
+  if(folder)for(const row of lerIndice_(folder)){
+   if(String(row.ini||'').slice(0,4)!==year)continue;
+   const num=numeroParteValor13_(row.num);if(num!==null)out.add(num);
+  }
+ }
+ for(const row of lerGestao_(p[1]).items){
+  const item=row.summary;if(String(item?.ini||'').slice(0,4)===year){const num=numeroParteValor13_(item.num);if(num!==null)out.add(num);}
+ }
+ return out;
+}
+function sugerirNumero13_(year,serviceId){
+ verificarConta_(false);
+ if(!/^\d{4}$/.test(year)||!/^[a-zA-Z0-9-]{1,100}$/.test(serviceId))throw Error('Identificação do turno inválida.');
+ return exclusivo_(()=>{
+  const p=pastas_(),a=lerEstado_(p[0]);garantirMensal_(p,a);
+  if(a.snapshot&&sigepEpoch_(a.snapshot)!==serviceId)throw Error('O turno mudou. Atualize os dados.');
+  const current=a.snapshot?.state,used=numerosAno13_(p,year);
+  const saved=String(current?.ini||'').slice(0,4)===year?numeroParteValor13_(current.num):null;
+  if(saved&&!used.has(saved))return {num:String(saved),year,serviceId};
+  let max=0;for(const n of used)if(n>max)max=n;
+  return {num:String(max+1),year,serviceId};
+ });
+}
+function conferirNumero13_(p,entry){
+ const year=String(entry.state.ini||'').slice(0,4),num=numeroParteValor13_(entry.state.num);
+ if(!/^\d{4}$/.test(year)||num===null)throw Error('Informe um número válido para a Parte Diária.');
+ if(numerosAno13_(p,year).has(num))throw Error('Já existe uma Parte Diária com este número e ano. Confira o histórico.');
+}
+
 function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64) {
   verificarConta_(false);
   validarSnapshot_(snapshot);
@@ -378,6 +416,7 @@ function encerrarNuvem_(snapshot,revisaoEsperada,id,nomeWord,wordBase64) {
       return {revision:atual.revision,savedAt:atual.savedAt,alreadyClosed:true};
     }
     validarRevisao_(atual,revisaoEsperada);
+    conferirNumero13_(p,entry);
     if(atual.snapshot?.serviceId&&snapshot.serviceId!==entry.id)throw Error('Atualize a interface antes de encerrar este turno.');
     const ano = pasta_(p[2],data.slice(0,4));
     const mes = pasta_(ano,data.slice(5,7));
@@ -434,7 +473,7 @@ function raizTeste_() {
   const id = PropertiesService.getScriptProperties().getProperty('SIGEP_TEST_FOLDER_ID');
   if (!id) throw new Error('Configure SIGEP_TEST_FOLDER_ID.');
   const p = DriveApp.getFolderById(id);
-  if (p.getName() !== NOME_RAIZ) throw new Error('A pasta deve chamar-se exatamente TESTE SIGEP 10.');
+  if (p.getName() !== NOME_RAIZ) throw new Error('A pasta deve chamar-se exatamente '+NOME_RAIZ+'.');
   return p;
 }
 function resposta_(obj) { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
@@ -485,6 +524,7 @@ function doPost(e) {
       case 'listarPreCadastros': if(a.length!==1)throw Error('Argumentos inválidos.');result=listarPreCadastros_(...a);break;
       case 'buscarPreCadastro': if(a.length!==1)throw Error('Argumentos inválidos.');result=buscarPreCadastro_(...a);break;
       case 'salvarPreCadastro': if(a.length!==1)throw Error('Argumentos inválidos.');result=salvarPreCadastro_(...a);break;
+      case 'sugerirNumero13': if(a.length!==2)throw Error('Argumentos inválidos.');result=sugerirNumero13_(...a);break;
       case 'lerNuvem': if(a.length!==0)throw new Error('Argumentos inválidos.');result=lerNuvem_();break;
       case 'mesclarNuvem': if(a.length!==3)throw new Error('Argumentos inválidos.');result=mesclarNuvem_(...a);break;
       case 'salvarNuvem': if(a.length!==2)throw new Error('Argumentos inválidos.');result=salvarNuvem_(...a);break;
