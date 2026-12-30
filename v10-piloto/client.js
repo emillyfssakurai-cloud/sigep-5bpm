@@ -292,7 +292,7 @@ function clienteNuvemSIGEP_() {
     const heading=text('h2',localPdf?'Parte Diária gerada com sucesso!':auto?'Serviço encerrado com sucesso!':'Assinatura e encaminhamento da Parte Diária');heading.style.color='#19753b';
     const info=text('p',localPdf?'PDF salvo neste navegador. O Drive será atualizado automaticamente.':auto?'Serviço arquivado. Consultando PDF…':'Consulte a situação do PDF.');dialog.append(heading,info);
     const alertHead=text('h3','ATENÇÃO — PROVIDÊNCIAS OBRIGATÓRIAS');alertHead.style.color='#a52222';dialog.append(alertHead);
-    const ol=document.createElement('ol');for(const line of ['Localize e confira a Parte Diária em PDF na pasta Downloads.','Realize a assinatura digital pelo Gov.br.','Baixe o PDF assinado e confira a assinatura no VALIDAR.','Clique em Abrir e-mail no Gmail. Destinatário, assunto e texto já estarão preenchidos.','Anexe o PDF assinado no Gmail, confira e clique em Enviar. Durante a homologação, não envie dados de teste à P3.'])ol.append(text('li',line));dialog.append(ol);
+    const ol=document.createElement('ol');for(const line of ['Localize e confira a Parte Diária em PDF na pasta Downloads.','Realize a assinatura digital pelo Gov.br.','Baixe o PDF assinado.','Clique em Abrir e-mail no Gmail. Destinatário, assunto e texto já estarão preenchidos.','Anexe o PDF assinado no Gmail, confira e clique em Enviar. Durante a homologação, não envie dados de teste à P3.'])ol.append(text('li',line));dialog.append(ol);
     const caution=text('p','Não encaminhe a Parte Diária sem assinatura. O Gmail abre uma mensagem real: na homologação, confira o rascunho sem enviar à P3. O SIGEP não envia e-mails automaticamente.');caution.style.color='#a52222';dialog.append(caution);
     let entregaOcupada=false;
     const bloqueios=new Map();
@@ -313,9 +313,8 @@ function clienteNuvemSIGEP_() {
     }
     const retryPdf=btn('Tentar gerar PDF novamente',async()=>prepararPdf13(true));retryPdf.hidden=auto;
     const gov=text('a','Assinar no Gov.br');gov.href='https://assinador.iti.br/';gov.target='_blank';gov.rel='noopener noreferrer';gov.style.cssText='display:block;margin:12px 0';dialog.append(gov);
-    const val=text('a','Validar assinatura eletrônica');val.href='https://validar.iti.gov.br/';val.target='_blank';val.rel='noopener noreferrer';val.style.cssText='display:block;margin:12px 0';dialog.append(val);
     const f=document.createElement('input');f.type='file';f.accept='.pdf,application/pdf';const arquivoLabel=text('label','Anexar PDF assinado ao SIGEP (opcional)');dialog.append(arquivoLabel,f);
-    const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';label.append(check,document.createTextNode(' Confirmei a assinatura no VALIDAR e conferi a Parte Diária.'));dialog.append(label);
+    const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';label.append(check,document.createTextNode(' Confirmei que o PDF foi assinado e conferi a Parte Diária.'));dialog.append(label);
     f.addEventListener('change',()=>{check.checked=false;});
     const arquivar=btn('Arquivar PDF assinado',async()=>{if(pendingClose?.id===id)throw Error('PDF original aguardando confirmação do Drive. Mantenha o arquivo assinado selecionado e tente novamente.');if(!f.files?.[0]||!check.checked)throw Error('Selecione o PDF assinado e confirme a conferência.');if(f.files[0].size>8*1024*1024)throw Error('PDF acima de 8 MB.');await rpc('anexarAssinado13',month,id,await toBase64(f.files[0]),true);await atualizarEnvio13();});
     const baixarAssinado=btn('Baixar PDF assinado',async()=>downloadPdf13(await rpc('baixarAssinado13',month,id)));
