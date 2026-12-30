@@ -7,7 +7,7 @@ const DAY=86400000;
 // Limite de persistência dos navegadores modernos; renovado durante o uso.
 const SESSION_DAYS=400;
 export function authConfigured(env){
-  return typeof env.SIGEP_ACCESS_PASSWORD==='string'&&env.SIGEP_ACCESS_PASSWORD.length>=16&&env.SIGEP_ACCESS_PASSWORD.length<=256&&/^[a-f0-9]{64}$/.test(env.SIGEP_SESSION_SECRET||'');
+  return typeof env.SIGEP_ACCESS_PASSWORD==='string'&&env.SIGEP_ACCESS_PASSWORD.length>=6&&env.SIGEP_ACCESS_PASSWORD.length<=256&&/^[a-f0-9]{64}$/.test(env.SIGEP_SESSION_SECRET||'');
 }
 async function secretKey(env){
   // Alterar a senha ou a chave de sessão invalida todas as sessões antigas.
