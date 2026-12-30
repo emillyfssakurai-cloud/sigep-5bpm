@@ -19,7 +19,7 @@ function testarArquivoMensal(source){
   }
   const root=folder('TESTE SIGEP 10'),props=new Map([['SIGEP_TEST_FOLDER_ID',root.getId()],['SIGEP_OWNER_EMAIL','teste@example.invalid']]);
   const env={CacheService:{getScriptCache:()=>cache},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},Session:{getEffectiveUser:()=>({getEmail:()=>'teste@example.invalid'}),getActiveUser:()=>({getEmail:()=>'teste@example.invalid'})},DriveApp:{getFolderById:id=>folders.get(id),continueFileIterator:token=>iter(continuations.get(token)||[])},LockService:{getScriptLock:()=>({waitLock:()=>{if(locked)throw Error('lock ocupado');locked=true},releaseLock:()=>{locked=false}})},Utilities:{newBlob:blob,base64Decode:s=>s.split(',').map(Number),base64Encode:x=>JSON.stringify(x),computeDigest:(_a,b)=>b,DigestAlgorithm:{SHA_256:'simulado'},formatDate:()=>calendarDay,getUuid:()=>String(++seq)},ScriptApp:{getProjectTriggers:()=>triggers.slice(),deleteTrigger:t=>{const i=triggers.indexOf(t);if(i>=0)triggers.splice(i,1)},WeekDay:{SUNDAY:'SUNDAY'},newTrigger:name=>{const item={getHandlerFunction:()=>name};const b={timeBased:()=>b,everyDays:n=>{item.days=n;return b},atHour:h=>{item.hour=h;return b},inTimezone:z=>{item.zone=z;return b},onWeekDay:d=>{item.weekday=d;return b},create:()=>{triggers.push(item);return item}};return b}},console:{log:()=>{}}};
-  const api=new Function(...Object.keys(env),source+'\nreturn {configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_,listarRecentes_,reconstruirRecentesSIGEP,limparCacheHistoricoSIGEP,consultarCacheHistorico_,mesclarNuvem_,gerirHistorico_,listarLixeira_,lerGestao_,pastaGestao_,backupMensalSIGEP_,limpezaSIGEP_,ativarBackupsSIGEP12,sigepNormalize_,salvarPreCadastro_,buscarPreCadastro_,lerPreCadastros_,listarPreCadastros_};')(...Object.values(env));
+  const api=new Function(...Object.keys(env),source+'\nreturn {configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_,listarRecentes_,reconstruirRecentesSIGEP,limparCacheHistoricoSIGEP,consultarCacheHistorico_,mesclarNuvem_,gerirHistorico_,listarLixeira_,lerGestao_,pastaGestao_,backupMensalSIGEP_,limpezaSIGEP_,ativarBackupsSIGEP12,sigepNormalize_,salvarPreCadastro_,buscarPreCadastro_,lerPreCadastros_,listarPreCadastros_,catalogoHistorico_};')(...Object.values(env));
   api.configurarSIGEP();const p=api.pastas_();
   const state=(date,num,resp='Militar Fictício')=>({ini:date,fim:date,num:String(num),turno:'1',resp,respGrad:'Sd PM',respMat:'000'+num,people:[],docs:[],rot:[],observacao:'FICTÍCIO'});
   const entry=(date,num,resp)=>({id:'teste-id-'+num,closedAt:date+'T21:00:00Z',state:state(date,num,resp)});
@@ -253,6 +253,20 @@ function testarArquivoMensal(source){
     assert(!('destino'in second.rows[1])&&!('cadg'in second.rows[1]),'Dados operacionais expostos');
     let refused=false;try{api.listarPreCadastros_(-2)}catch(e){refused=true}
     assert(refused,'Revisão inválida aceita');
+  });
+  run('Catálogo do histórico: todos os meses, revisão e exclusão de cancelados/reabertos',()=>{
+    const first=api.catalogoHistorico_('');
+    assert(first.version===1&&first.rows.length>7&&first.months.length>=2,'Catálogo incompleto');
+    assert(first.rows.every(r=>r.archiveMonth&&Number.isSafeInteger(r.gestaoVersion)&&!r.state),'Resumos incompatíveis');
+    assert(api.catalogoHistorico_(first.token).unchanged===true,'Token não reaproveitado');
+    const row=first.rows[0];
+    api.gerirHistorico_(row.archiveMonth,row.id,'cancelar',row.gestaoVersion,'Militar teste','Teste catálogo','catalogo-cancelar',null);
+    const second=api.catalogoHistorico_(first.token);
+    assert(second.token!==first.token&&!second.rows.some(r=>r.id===row.id),'Cancelamento não refletido');
+    api.gerirHistorico_(row.archiveMonth,row.id,'restaurar',row.gestaoVersion+1,'Militar teste','Teste catálogo','catalogo-restaurar',null);
+    const third=api.catalogoHistorico_(second.token);
+    assert(third.rows.some(r=>r.id===row.id&&r.gestaoVersion===row.gestaoVersion+2),'Restauração não refletida');
+    assert(new Set(third.rows.map(r=>r.id)).size===third.rows.length,'Duplicação');
   });
   run('Backup mensal copia arquivos originais e retomada de lote',()=>{
     calendarDay='2027-01-01';
