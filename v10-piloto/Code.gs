@@ -1431,12 +1431,22 @@ function parteArquivada13_(p,month,id){
  if(gestao&&(gestao.status!=='ativo'||gestao.currentFile))throw Error('Parte cancelada, reaberta ou retificada. O fluxo de assinatura desta versão requer tratamento administrativo.');
  return {folder,entry:original};
 }
-function nomePdf13_(entry){const a=entry.state;return 'Parte Diaria '+String(a.num||'').replace(/[^0-9]/g,'').slice(0,12)+'-'+String(a.ini||'').slice(0,4)+' - '+String(a.ini||'')+' a '+String(a.fim||'')+'.pdf';}
+function nomePdf13_(entry){
+ const a=entry.state,num=String(a.num||'').trim().replace(/\s*[/_-]\s*\d{4}$/,'').replace(/[^0-9]/g,'').slice(0,12);
+ const turno=['1','2'].includes(String(a.turno))?String(a.turno)+'º turno':'Turno';
+ const data=d=>String(d||'').slice(0,10).split('-').reverse().join('-');
+ return 'Parte Diária Permanência '+num+'-'+String(a.ini||'').slice(0,4)+' - '+turno+' - Serviço de '+data(a.ini)+' a '+data(a.fim)+'.pdf';
+}
 function pdf13_(month,id){
  verificarConta_(false);
  return exclusivo_(()=>{
   const p=pastas_(),a=parteArquivada13_(p,month,id),name=nomePdf13_(a.entry),saved=arquivo_(a.folder,id+'-original.pdf');
-  if(saved)return pdfResposta13_(saved.getBlob(),name);
+  if(saved){
+   const blob=saved.getBlob();pdfBytes13_(blob);
+   // Se a primeira geração foi interrompida após gravar o original, completar o backup.
+   gravarImutavel_(pastaMes_(pasta_(p[3],'Historico PDF'),month,true),id+'-original.pdf',blob);
+   return pdfResposta13_(blob,name);
+  }
   const words=pastaMes_(p[2],month,false);if(!words)throw Error('Word arquivado não localizado.');
   const it=words.getFiles();let word=null;
   while(it.hasNext()){const f=it.next();if(f.getName().endsWith(' - '+id+'.docx')){if(word)throw Error('Word duplicado.');word=f;}}
