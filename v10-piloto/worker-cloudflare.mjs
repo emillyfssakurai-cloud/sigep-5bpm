@@ -25,7 +25,7 @@ export async function lerCorpoLimitado(request,limit){
 }
 export function validBody(x){
   const counts={cartilha13:0,pdf13:2,envioStatus13:2,anexarAssinado13:4,simularEnvio13:2,baixarAssinado13:2,chaves13PreFrota:0,chaves13Consultar:0,chaves13Operar:1,chaves13Historico:1,sugerirNumero13:2,lerNuvem:0,mesclarNuvem:3,salvarNuvem:2,encerrarNuvem:5,listarRecentes:0,listarMeses:0,buscarHistorico:3,lerHistorico:2,listarLixeira:1,gerirHistorico:8,buscarPreCadastro:1,salvarPreCadastro:1,listarPreCadastros:1,catalogoHistorico:1};
-  return !!x && typeof x==="object" && Object.hasOwn(counts,x.method) && Array.isArray(x.args) && x.args.length===counts[x.method];
+  return !!x && typeof x==="object" && Object.hasOwn(counts,x.method) && Array.isArray(x.args) && (x.args.length===counts[x.method]||x.method==='encerrarNuvem'&&x.args.length===6);
 }
 async function google(env,body){
   const endpoint=env.SIGEP_SCRIPT_URL,secret=env.SIGEP_GATEWAY_SECRET;
