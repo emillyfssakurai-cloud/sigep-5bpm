@@ -9,8 +9,10 @@ function renderPreservingFocus(){
   const row=inside?old.closest('[data-sigep-id]'):null,cell=row?old.closest('td'):null;
   const cellIndex=cell?cell.cellIndex:-1,fieldIndex=cell?[...cell.querySelectorAll('input,select,textarea,button')].indexOf(old):-1;
   let selection=null;try{if(inside&&typeof old.selectionStart==='number')selection=[old.selectionStart,old.selectionEnd]}catch(_){}
+  const preQuery=id==='preCadastroBusca'?old.value:null;
   render();
   let target=id?$(id):null;
+  if(preQuery!==null&&target){target.value=preQuery;agendarPreCadastro();}
   if(!target&&row){const next=[...$('app').querySelectorAll('[data-sigep-id]')].find(e=>e.dataset.sigepId===row.dataset.sigepId);target=next?.cells[cellIndex]?.querySelectorAll('input,select,textarea,button')[fieldIndex]}
   if(!target&&aria&&!row)target=[...$('app').querySelectorAll('[aria-label]')].find(e=>e.getAttribute('aria-label')===aria);
   if(target){try{target.focus({preventScroll:true});if(selection)target.setSelectionRange(...selection)}catch(_){}}
@@ -100,37 +102,66 @@ function panel(title,content){return `<section class="panel"><h2>${title}</h2>${
 const routineInstruction="O Permanência deverá realizar as atividades abaixo durante o serviço, garantindo a atualização das planilhas de controle, o atendimento e o encaminhamento das demandas, bem como o registro de eventuais alterações e pendências no campo de observações.";
 
 let preCadastroBuscar=null,preCadastroRegistrar=null,preCadastroAtualizarStatus=null;
+let preCadastroTimer=null,preCadastroGeneration=0;
 function preCadastroPanel(){
-  return '<section class="person-card" aria-label="Pré-cadastro de pessoas"><h3 style="margin-top:0">Pesquisar pessoa pré-cadastrada</h3><p class="muted">Demonstração: utilize somente dados fictícios. Exemplo de nome: TESTE Pessoa A; documento: TESTE-001. Ao registrar uma entrada com esse formato, o cadastro básico é salvo automaticamente para reutilização.</p><div class="field"><label for="preCadastroBusca">Nome ou documento de teste</label><input id="preCadastroBusca" type="search" autocomplete="off" maxlength="100" placeholder="Ex.: TESTE-001" oninput="event.stopPropagation()" onkeydown="if(event.key===\'Enter\'){event.preventDefault();pesquisarPreCadastro()}"></div><div class="actions"><button type="button" class="secondary" onclick="pesquisarPreCadastro()">Pesquisar cadastro</button></div><div id="preCadastroResultados" role="status" aria-live="polite"></div><p id="preCadastroStatus" class="muted" role="status"></p></section>';
+  return '<section class="person-card" aria-label="Pré-cadastro de pessoas"><h3 style="margin-top:0">Pesquisar pessoa pré-cadastrada</h3><p class="muted">Demonstração: utilize somente dados fictícios. Exemplo de nome: TESTE Pessoa A; documento: TESTE-001. Ao registrar uma entrada com esse formato, o cadastro básico é salvo automaticamente para reutilização.</p><div class="field"><label for="preCadastroBusca">Nome ou documento de teste</label><input id="preCadastroBusca" type="text" autocomplete="off" maxlength="100" placeholder="Digite pelo menos 3 caracteres..." aria-controls="preCadastroResultados" oninput="event.stopPropagation();agendarPreCadastro(event)" oncompositionend="agendarPreCadastro(event)" onchange="event.stopPropagation()" onkeydown="teclaPreCadastro(event)"></div><div id="preCadastroResultados" aria-live="polite" style="max-height:280px;overflow:auto"></div><p id="preCadastroStatus" class="muted" role="status"></p></section>';
+}
+function invalidarPreCadastro(){
+  clearTimeout(preCadastroTimer);preCadastroTimer=null;return ++preCadastroGeneration;
+}
+function agendarPreCadastro(event){
+  const generation=invalidarPreCadastro();
+  const host=$('preCadastroResultados'),input=$('preCadastroBusca');
+  if(!host||!input)return;
+  host.replaceChildren();
+  if(event?.isComposing)return;
+  const q=input.value.trim();
+  if(q.length<3)return;
+  preCadastroTimer=setTimeout(()=>{preCadastroTimer=null;if(generation===preCadastroGeneration&&$('preCadastroBusca')===input)void pesquisarPreCadastro()},600);
+}
+function teclaPreCadastro(event){
+  if(event.isComposing)return;
+  if(event.key==='Enter'){event.preventDefault();void pesquisarPreCadastro();}
+  else if(event.key==='Escape'){invalidarPreCadastro();$('preCadastroResultados')?.replaceChildren();}
+  else if(event.key==='ArrowDown'){const first=$('preCadastroResultados')?.querySelector('button');if(first){event.preventDefault();first.focus();}}
 }
 function preencherPreCadastro(p){
   if(tab!=='Pessoas'||!$('pn-0'))return;
   if(personHasDraft(0)&&!confirm('Substituir os campos do cadastro em edição pelo pré-cadastro selecionado? A entrada ainda não foi registrada.'))return;
+  invalidarPreCadastro();
   for(const [k,v] of Object.entries({pn:p.nome,pd:p.doc,pc:p.cat,pg:p.grad||'',ps:'',pp:'',pa:'',pb:'',pe:time(),cadg:'',cadgObs:''})){
     const el=$(k+'-0');if(el)el.value=v;
   }
+  const input=$('preCadastroBusca');if(input)input.value='';
   syncPersonFields(0);syncCadgFields(0);captureDraft();save();
   const res=$('preCadastroResultados');if(res)res.textContent='Cadastro básico preenchido. Confira os dados e informe o novo destino, horário, crachá e resultado da checagem.';
   $('pa-0')?.focus();
 }
 async function pesquisarPreCadastro(){
+  const generation=invalidarPreCadastro();
   const host=$('preCadastroResultados'),input=$('preCadastroBusca');if(!host||!input)return;
-  const q=input.value.trim();if(q.length<3){host.textContent='Informe pelo menos três caracteres.';return;}
+  const q=input.value.trim();if(q.length<3){host.replaceChildren();return;}
   if(!preCadastroBuscar){host.textContent='Pesquisa ainda não disponível.';return;}
-  const request=String(Date.now())+'-'+Math.random();host.dataset.request=request;host.textContent='Pesquisando…';
+  const live=()=>$('preCadastroResultados')===host&&$('preCadastroBusca')===input&&generation===preCadastroGeneration&&input.value.trim()===q;
+  host.textContent='Pesquisando…';
   try{
     const data=await preCadastroBuscar(q);
-    if($('preCadastroResultados')!==host||host.dataset.request!==request)return;
+    if(!live())return;
     if(!data||!Array.isArray(data.rows))throw Error('Resposta inválida.');
     host.replaceChildren();
-    const status=document.createElement('p');status.className='muted';status.textContent=data.total?data.total+' cadastro(s) encontrado(s).'+(data.total>20?' Refine a busca para ver mais resultados.':''):'Nenhum pré-cadastro encontrado. Registre uma nova entrada de teste.';host.append(status);
+    const status=document.createElement('p');status.className='muted';status.textContent=data.total?data.total+' cadastro(s) encontrado(s).'+(data.total>20?' Refine a busca para ver mais resultados.':' Selecione o cadastro desejado.'):'Nenhum pré-cadastro encontrado. Registre uma nova entrada de teste.';host.append(status);
     for(const p of data.rows){
-      const line=document.createElement('div');line.className='actions';line.style.cssText='align-items:center;justify-content:space-between;margin:6px 0';
-      const text=document.createElement('span');text.textContent=p.nome+' · '+p.doc+' · '+({V:'Visitante',PS:'Prestador de serviço',PM:'Militar'}[p.cat]||'')+(p.grad?' · '+p.grad:'');
-      const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent='Utilizar cadastro';b.onclick=()=>preencherPreCadastro(p);
-      line.append(text,b);host.append(line);
+      const b=document.createElement('button');b.type='button';b.className='secondary';
+      b.style.cssText='display:block;width:100%;text-align:left;white-space:normal;margin:4px 0;padding:9px 12px';
+      b.textContent=p.nome+' · '+p.doc+' · '+({V:'Visitante',PS:'Prestador de serviço',PM:'Militar'}[p.cat]||'')+(p.grad?' · '+p.grad:'');
+      b.onclick=()=>{if(live())preencherPreCadastro(p)};
+      b.onkeydown=e=>{
+        if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const next=e.key==='ArrowDown'?b.nextElementSibling:b.previousElementSibling;if(next?.tagName==='BUTTON')next.focus();else if(e.key==='ArrowUp')input.focus();}
+        else if(e.key==='Escape'){e.preventDefault();invalidarPreCadastro();host.replaceChildren();input.focus();}
+      };
+      host.append(b);
     }
-  }catch(e){if($('preCadastroResultados')===host&&host.dataset.request===request)host.textContent='Não foi possível pesquisar: '+e.message;}
+  }catch(e){if(live())host.textContent='Não foi possível pesquisar: '+e.message;}
 }
 
 const personKeys=['pn','pd','pc','pg','pp','ps','pa','pb','pe','cadg','cadgObs'];
