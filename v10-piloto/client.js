@@ -12,7 +12,7 @@ function moduloPassagemSIGEP_() {
       if (cadgNeedsReview(p)) incluir(p, i, 'cadg', 'Checagem CADG a conferir — ' + pessoa, 'Pessoas');
     });
     state.docs.forEach((d, i) => {
-      if (d.situacao === 'Pendente') incluir(d, i, 'documento', [documentIdentity(d), d.destino].filter(Boolean).join(' · '), 'Documentos');
+      if (sigepDocAberto_(d)) incluir(d, i, 'documento', [documentIdentity(d), d.destino].filter(Boolean).join(' · '), 'Documentos');
     });
     state.rot.forEach((r, i) => {
       if (r.status === 'P') incluir(r, i, 'rotina', 'Rotina pendente — ' + activities[i], 'Rotina');
@@ -30,8 +30,10 @@ function moduloPassagemSIGEP_() {
     // Reutiliza a identificação confirmada na passagem; a graduação pode ser corrigida manualmente.
     Object.assign(nova,{anterior:state.resp||'',anteriorMat:state.respMat||'',anteriorGrad:state.respGrad||'',resp:state.prox||'',respMat:state.proxMat||'',respGrad:state.proxGrad||''});
     const atual = origem(state);
+    Object.assign(nova,sigepAbertosProximo_(state,atual));
+    nova.people.forEach(p=>{p.saidaHerdada=Boolean(p.saida);});
     const lista = recebidas(state).filter(p => !p.resolvida).map(p => ({nome:p.nome, origem:p.origem, nota:p.nota.trim()}));
-    for (const item of itens(state)) lista.push({nome:item.nome, origem:atual, nota:item.nota.trim()});
+    for (const item of itens(state).filter(x=>x.tipo==='rotina')) lista.push({nome:item.nome, origem:atual, nota:item.nota.trim()});
     if (state.pendencias.trim() || state.providencia.trim()) {
       lista.push({nome:state.pendencias.trim() || 'Orientação do Permanência', origem:atual, nota:state.providencia.trim()});
     }
@@ -41,7 +43,7 @@ function moduloPassagemSIGEP_() {
   const validarBase = validate;
   validate = function () {
     const erros = validarBase();
-    for (const item of itens(s)) if (!item.nota.trim()) erros.push('Resolva ou informe a providência para repassar: ' + item.nome);
+    for (const item of itens(s).filter(x=>x.tipo==='rotina')) if (!item.nota.trim()) erros.push('Resolva ou informe a providência para repassar: ' + item.nome);
     for (const p of recebidas(s)) {
       if (p.resolvida && !p.solucao?.trim()) erros.push('Registre como a pendência foi resolvida: ' + p.nome);
       if (!p.resolvida && !p.nota.trim()) erros.push('Informe a providência para repassar: ' + p.nome);
@@ -56,7 +58,7 @@ function moduloPassagemSIGEP_() {
       const detalhe = p.resolvida ? 'Resolvida neste turno: ' + p.solucao : p.nota;
       linhas.push([p.nome + '\nRecebida da ' + p.origem, detalhe]);
     }
-    for (const item of itens(state)) if (item.nota.trim()) linhas.push([item.nome, item.nota]);
+    for (const item of itens(state)) linhas.push([item.nome, item.nota.trim()||'Registro pendente transmitido ao próximo turno.']);
     return linhas;
   };
   const contarBase = pending;
@@ -120,7 +122,7 @@ function moduloPassagemSIGEP_() {
         go(item.tela);
         const tabela = $('app').querySelector('tbody');
         const linha = tabela?.rows[item.indice];
-        const seletor = {saida:'input[aria-label="Saída"]',cracha:'select[aria-label="Devolução"]',cadg:'td:nth-child(7) button',rotina:'select',documento:'select'}[item.tipo];
+        const seletor = {saida:'input[aria-label="Saída"]',cracha:'select[aria-label="Devolução"]',cadg:'td:nth-child(7) button',rotina:'select',documento:'button'}[item.tipo];
         const alvo = linha?.querySelector(seletor);
         alvo?.focus();
         alvo?.scrollIntoView({block:'center'});
@@ -138,7 +140,7 @@ function moduloPassagemSIGEP_() {
       const fields = [
         ['Responsável', militaryIdentity(s.respGrad,s.resp,s.respMat)],
         ['Turno', shiftLabel(s)], ['Horário', shiftRange(s)],
-        ['Pessoas registradas', s.people.length], ['Documentos registrados', s.docs.length]
+        ['Ingressos neste turno', sigepIngressos_(s).length], ['Saídas não registradas', s.people.filter(p=>!p.saida).length], ['Documentos recebidos', sigepRecebidos_(s).length], ['Documentos pendentes', s.docs.filter(sigepDocAberto_).length]
       ];
       host.innerHTML = '<div class="scroll"><table><thead><tr><th scope="col">Item</th><th scope="col">Informação do turno</th></tr></thead><tbody>'
         +fields.map(([label,value])=>'<tr><td>'+esc(label)+'</td><td>'+esc(String(value))+'</td></tr>').join('')
@@ -200,6 +202,12 @@ function clienteNuvemSIGEP_() {
     return reply.result;
   };
   const rpc = direct;
+  async function preencherNumero13(){
+    if(s.num?.trim()||!s.ini||!navigator.onLine)return;
+    const year=s.ini.slice(0,4),id=localServiceId;
+    const data=await rpc('sugerirNumero13',year,id);
+    if(localServiceId===id&&s.ini.slice(0,4)===year&&!s.num?.trim()&&data?.year===year&&data?.serviceId===id&&/^\d+$/.test(data.num)){s.num=data.num;save();renderPreservingFocus();}
+  }
 
   // Catálogo fictício: pesquisa em memória, cache IndexedDB e Drive como fonte de referência.
   // A fila de gravações fica separada do rascunho e só é descartada após confirmação.
@@ -536,6 +544,7 @@ function clienteNuvemSIGEP_() {
       ready=true;blocked=false;remoteCandidate=null;$('cloudRestore').hidden=true;
       // Só sugerir datas após consultar a nuvem e quando o rascunho realmente estiver vazio.
       if(!pendingClose&&!exitSaving&&!draftPending()&&sigepPeriodoVazio_(s)){Object.assign(s,sigepPeriodo_());if(!save())throw Error('Não foi possível preservar o período sugerido.');renderPreservingFocus();}
+      if(!pendingClose&&!exitSaving)await preencherNumero13();
       status(pendingClose?'Encerramento pendente: o sistema tentará novamente automaticamente. Não altere o serviço.':key(pack())===synced?'Nuvem conectada. Nenhuma alteração pendente.':'Dados locais aguardando sincronização.',key(pack())===synced&&!pendingClose?'ok':'wait');
     }catch(e){ready=false;status('Nuvem indisponível: '+e.message+' — preserve os dados locais.','err');}
     finally{busy=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}}
@@ -586,6 +595,7 @@ function clienteNuvemSIGEP_() {
     if(!ready||blocked||conflict)return warn('A nuvem precisa estar conectada antes de encerrar. Os dados foram mantidos.');
     if(!pendingClose){await sync();if(!ready||blocked||conflict||!baseCloud||!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud)))return warn('Aguarde a confirmação das alterações mais recentes antes de encerrar.');}
     const x=pack();
+    if(!pendingClose){const erros=validate();if(erros.length)return warn('Confira antes de encerrar: '+erros.join('; '));}
     if(pendingClose&&pendingClose.key!==key(x))return warn('Os dados do encerramento pendente foram alterados. O rascunho foi preservado. Confira o conflito antes de continuar.');
     if(quiet&&!pendingClose)return;
     const draftNotice=draftPending()?'Há cadastros de pessoas ou documentos ainda não registrados. Esses rascunhos não entrarão na Parte Diária. ':'';
@@ -603,6 +613,7 @@ function clienteNuvemSIGEP_() {
       if(!remote.snapshot||!arquivado||JSON.stringify(arquivado.state)!==JSON.stringify(entry.state))throw Error('O encerramento ainda não foi confirmado.');
       histInvalidate();void histSaveDoc({id:entry.id,archiveMonth:(entry.state.ini||entry.closedAt).slice(0,7),gestaoVersion:0},arquivado).catch(()=>{});void refreshHistCatalog(true);
       apply(remote.snapshot,'Histórico');mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;
+      try{await preencherNumero13();}catch(e){status('Próximo número ainda não confirmado: '+e.message,'err');}
       status('Serviço encerrado. Histórico e Word confirmados no Drive do BPM.','ok');$('feedback').textContent='Serviço arquivado. Formulário disponível para o próximo turno.';
     }catch(e){ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
     finally{closing=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}}
@@ -990,7 +1001,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 13.0.2 — homologação';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 13.1.0 — homologação';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
