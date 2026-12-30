@@ -388,7 +388,8 @@ function sugerirNumero13_(year,serviceId){
 }
 function conferirNumero13_(p,entry){
  const year=String(entry.state.ini||'').slice(0,4),num=numeroParteValor13_(entry.state.num);
- if(!/^\d{4}$/.test(year)||num===null)throw Error('Informe um número válido para a Parte Diária.');
+ // Campos em branco ou incompletos não impedem o arquivamento. O identificador interno continua único.
+ if(!/^\d{4}$/.test(year)||num===null)return;
  if(numerosAno13_(p,year).has(num))throw Error('Já existe uma Parte Diária com este número e ano. Confira o histórico.');
 }
 
