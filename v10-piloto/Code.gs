@@ -1013,6 +1013,12 @@ function chaves13Validar_(b){
  if(new Set(abertos.map(p=>p.viaturaId)).size!==abertos.length||abertos.some(p=>!b.viaturas.some(v=>v.id===p.viaturaId&&v.ativo)))throw Error('Protocolo de chaves inconsistente.');
  return b;
 }
+function chaves13Momento_(op,ctx){
+ if(op.em==null)return ctx.now;
+ const em=String(op.em),n=Date.parse(em),server=Date.parse(ctx.now);
+ if(!Number.isFinite(n)||new Date(n).toISOString()!==em||n>server+300000)throw Error('Data ou horário inválido. Confira o relógio do dispositivo.');
+ return em;
+}
 function chaves13Aplicar_(b,op,ctx){
  chaves13Validar_(b);
  const opId=chaves13Id_(op?.opId),tipo=chaves13Texto_(op?.tipo,20,true),request=JSON.stringify(op);
@@ -1045,13 +1051,15 @@ function chaves13Aplicar_(b,op,ctx){
   const id=chaves13Id_(op.viaturaId),v=byId(id);
   if(!v?.ativo||v.condicao!=='Disponível'||aberto(id))throw Error('Chave não disponível ou ainda não conferida.');
   const militar=chaves13Militar_(op.militar),finalidade=chaves13Texto_(op.finalidade,300,true),obs=chaves13Texto_(op.obs,1000);
-  const protocol={id:opId,viaturaId:id,veiculo:{prefixo:v.prefixo,placa:v.placa,secao:v.secao,unidade:v.unidade,modelo:v.modelo},retirada:{em:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,militar,finalidade,obs},devolucao:null};
+  const protocol={id:opId,viaturaId:id,veiculo:{prefixo:v.prefixo,placa:v.placa,secao:v.secao,unidade:v.unidade,modelo:v.modelo},retirada:{em:chaves13Momento_(op,ctx),confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,militar,finalidade,obs},devolucao:null};
   b.protocolos.push(protocol);result={id:protocol.id};
  }else if(tipo==='devolver'){
   const id=chaves13Id_(op.protocoloId),p=b.protocolos.find(r=>r.id===id);
   if(!p||p.devolucao)throw Error('Retirada não localizada ou já devolvida.');
   // A devolução exige somente o ID interno da retirada; horário confirmado pelo servidor.
-  p.devolucao={em:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,condicao:'Disponível',obs:''};
+  const em=chaves13Momento_(op,ctx);
+  if(Date.parse(em)<Date.parse(p.retirada.em))throw Error('O horário da devolução é anterior ao da retirada. Confira o relógio do dispositivo.');
+  p.devolucao={em,confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,condicao:'Disponível',obs:''};
   const v=byId(p.viaturaId);v.condicao='Disponível';result={id};
  }else throw Error('Operação de chaves inválida.');
  event.result=result;b.auditoria.push(event);b.revision++;
