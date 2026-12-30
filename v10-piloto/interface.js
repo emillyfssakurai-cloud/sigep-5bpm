@@ -217,7 +217,8 @@ function panel(title,content){return `<section class="panel"><h2>${title}</h2>${
 const routineInstruction="O Permanência deverá realizar as atividades abaixo durante o serviço, garantindo a atualização das planilhas de controle, o atendimento e o encaminhamento das demandas, bem como o registro de eventuais alterações e pendências no campo de observações.";
 
 let sigepBaixarCartilha13=()=>alert('Conecte o sistema ao Drive para consultar a Cartilha.');
-let preCadastroBuscarLocal=null,preCadastroRegistrar=null,preCadastroAtualizarStatus=null,preCadastroMilitares13=null,preCadastroExato13=null;
+let preCadastroBuscarLocal=null,preCadastroRegistrar=null,preCadastroAtualizarStatus=null,preCadastroMilitares13=null,preCadastroExato13=null,preCadastroSituacao13=null;
+let milModalAtualizar13=null;
 let preCadastroAtivo=false;
 // Gravar somente depois que o policial termina a identificação, nunca a cada letra.
 // O registro de ingresso e a checagem CADG continuam independentes.
@@ -245,7 +246,7 @@ function finalizarIdentificacaoPreCadastro(event){
 }
 
 // Autocompletar exclusivo da identificação dos militares do serviço.
-// Este cache não integra o snapshot, o catálogo de pessoas ou qualquer RPC.
+// Cache local de identificação; novos militares também entram na fila do catálogo compartilhado.
 const MIL_LOCAL_PREFIX=STORAGE_KEY+'-militar-local-v1-';
 const MIL_ROLES=['resp','anterior','prox'];
 let militarAtivo='';
@@ -279,23 +280,34 @@ function milLocalSearch(q){
     .sort((a,b)=>score(a)-score(b)||a.nome.localeCompare(b.nome,'pt-BR')).slice(0,8);
 }
 function milLocalRemember(p){
-  const item=milItem(p);if(!item)return false;
+  const item=milItem(p);if(!item||!item.grad)return false;
   try{
     const key=milCacheKey(item.mat),raw=localStorage.getItem(key),old=raw?milItem(JSON.parse(raw)):null;
-    if(old&&milNorm(old.nome)!==milNorm(item.nome))return false;
-    if(!raw&&milLocalRows().length>=1000){
-      if(preCadastroRegistrar)preCadastroRegistrar({nome:item.nome,doc:item.mat,cat:'PM',grad:item.grad},true);
-      return true;
-    }
-    const next=JSON.stringify({...item,grad:item.grad||old?.grad||''});
+    const known=milLocalRows().find(x=>milNorm(x.mat)===milNorm(item.mat));
+    if((old&&milNorm(old.nome)!==milNorm(item.nome))||(known&&milNorm(known.nome)!==milNorm(item.nome)))return false;
+    if(preCadastroRegistrar&&preCadastroRegistrar({nome:item.nome,doc:item.mat,cat:'PM',grad:item.grad},true)!==true)return false;
+    if(!raw&&milLocalRows().length>=1000)return Boolean(preCadastroRegistrar);
+    const next=JSON.stringify(item);
     if(raw!==next)localStorage.setItem(key,next);
-    if(preCadastroRegistrar)preCadastroRegistrar({nome:item.nome,doc:item.mat,cat:'PM',grad:item.grad},true);
-    return true;
+    return localStorage.getItem(key)===next;
   }catch(_){return false;}
+}
+function milAviso13(el,nome,mat,grad){
+  if(!el)return;
+  const p=milItem({nome,mat,grad});
+  if(!p||!p.grad){sigepCadastroAviso13(el);return;}
+  const status=preCadastroSituacao13?.({nome:p.nome,doc:p.mat,cat:'PM'});
+  if(status)sigepCadastroAviso13(el,status.estado,status.detalhe);
+  else sigepCadastroAviso13(el);
+}
+function milAtualizarAvisos13(){
+  for(const g of MIL_ROLES)milAviso13($('milAviso-'+g),s[g],s[g+'Mat'],s[g+'Grad']);
+  if(militarAtivo&&document.activeElement===$('f-'+militarAtivo))milSugerir(militarAtivo);
+  if(milModalAtualizar13)milModalAtualizar13();
 }
 function milCampo(label,k){
   const id='f-'+k;
-  return '<div class="field" style="position:relative" onfocusout="milSair(event,\''+k+'\')"><label for="'+id+'">'+esc(label)+'</label><input id="'+id+'" autocomplete="off" type="text" value="'+esc(s[k])+'" aria-controls="milSug-'+k+'" aria-expanded="false" onfocus="milSugerir(\''+k+'\')" oninput="milEditar(\''+k+'\',this.value,event)" oncompositionend="milEditar(\''+k+'\',this.value,event)" onkeydown="milTecla(event,\''+k+'\')"><div id="milSug-'+k+'" hidden style="position:absolute;top:100%;left:0;right:0;z-index:30;max-height:260px;overflow:auto;background:#fff;border:1px solid #cbd5df;border-radius:6px;box-shadow:0 6px 14px #0002;padding:5px" aria-live="polite"></div></div>';
+  return '<div class="field" style="position:relative" onfocusout="milSair(event,\''+k+'\')"><label for="'+id+'">'+esc(label)+'</label><input id="'+id+'" autocomplete="off" type="text" value="'+esc(s[k])+'" aria-controls="milSug-'+k+'" aria-expanded="false" onfocus="milSugerir(\''+k+'\')" oninput="milEditar(\''+k+'\',this.value,event)" oncompositionend="milEditar(\''+k+'\',this.value,event)" onkeydown="milTecla(event,\''+k+'\')"><div id="milSug-'+k+'" hidden style="position:absolute;top:100%;left:0;right:0;z-index:30;max-height:260px;overflow:auto;background:#fff;border:1px solid #cbd5df;border-radius:6px;box-shadow:0 6px 14px #0002;padding:5px" aria-live="polite"></div>'+(k===milGroup(k)?'<small id="milAviso-'+k+'" role="status" aria-live="polite" hidden></small>':'')+'</div>';
 }
 // Correspondência exata: não escolher automaticamente entre homônimos.
 function milExactName(name){
@@ -304,21 +316,15 @@ function milExactName(name){
   return rows.length===1?rows[0]:null;
 }
 function milEditar(k,value,event){
-  const g=milGroup(k);
-  if(!MIL_ROLES.includes(g))return;
+  const g=milGroup(k);if(!MIL_ROLES.includes(g))return;
   const isName=k===g,matKey=g+'Mat',previous=isName?milExactName(s[g]):null;
   s[k]=value;
-  if(isName&&!event?.isComposing){
-    const match=milExactName(value);
-    const current=String(s[matKey]||'').trim();
-    if(previous&&milNorm(current)===milNorm(previous.mat)&&milNorm(previous.nome)!==milNorm(value))s[matKey]='';
-    // Não substituir uma matrícula diferente informada manualmente.
-    if(match&&(!String(s[matKey]||'').trim()||milNorm(s[matKey])===milNorm(match.mat)))s[matKey]=match.mat;
-    const el=$('f-'+matKey);if(el)el.value=s[matKey]||'';
-    if(match&&milNorm(s[matKey])===milNorm(match.mat)){save();milOcultar(k);return;}
+  if(isName&&!event?.isComposing&&previous&&milNorm(s[matKey])===milNorm(previous.mat)&&milNorm(previous.nome)!==milNorm(value)){
+    s[matKey]='';const el=$('f-'+matKey);if(el)el.value='';
   }
-  if(!isName&&!event?.isComposing){const matches=milLocalRows().filter(p=>milNorm(p.mat)===milNorm(value));if(matches.length===1&&(!String(s[g]||'').trim()||milNorm(s[g])===milNorm(matches[0].nome))){s[g]=matches[0].nome;const el=$('f-'+g);if(el)el.value=s[g];save();milOcultar(k);return;}}
-  save();milSugerir(k,event);
+  save();
+  milAviso13($('milAviso-'+g),s[g],s[matKey],s[g+'Grad']);
+  milSugerir(k,event);
 }
 
 function milOcultar(k){
@@ -336,13 +342,8 @@ function milSugerir(k,event){
   const rows=milLocalSearch(input.value);
   host.hidden=!rows.length;input.setAttribute('aria-expanded',String(!!rows.length));
   for(const p of rows){
-    const b=document.createElement('button');b.type='button';b.className='secondary';b.dataset.militarGrupo=milGroup(k);
-    b.style.cssText='display:block;width:100%;text-align:left;white-space:normal;margin:3px 0;padding:8px 10px;font-weight:400';
-    const nome=document.createElement('span');nome.style.cssText='display:block;font-weight:600';nome.textContent=p.nome;
-    const mat=document.createElement('span');mat.style.cssText='display:block;font-size:12px';mat.textContent='Matrícula: '+p.mat;
-    const grad=document.createElement('span');grad.style.cssText='display:block;font-size:12px';grad.textContent=p.grad;
-    b.append(nome,mat,grad);
-    b.onclick=()=>milSelecionar(k,p);
+    const b=sigepCadastroSugestao13(p.nome,['Matrícula: '+p.mat,p.grad],()=>milSelecionar(k,p));
+    b.dataset.militarGrupo=milGroup(k);
     b.onkeydown=e=>{
       if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const next=e.key==='ArrowDown'?b.nextElementSibling:b.previousElementSibling;if(next?.tagName==='BUTTON')next.focus();else if(e.key==='ArrowUp')input.focus();}
       else if(e.key==='Escape'){e.preventDefault();input.focus();milOcultar(k);}
@@ -362,8 +363,8 @@ function milSelecionar(k,p){
   if(old&&milNorm(old)!==milNorm(next)&&!confirm('Substituir a identificação do militar pelo cadastro selecionado?'))return;
   milOcultar(k);
   s[g]=p.nome;s[g+'Mat']=p.mat; // Posto/graduação permanece manual.
-  if(save())milLocalRemember(p);
-  render();$('f-'+k)?.focus();milOcultar(k);
+  if(save())milRememberRole(g);
+  render();$('f-'+k)?.focus();milOcultar(k);milAtualizarAvisos13();
 }
 function milFieldGroup(el){
   if(!el)return '';
@@ -372,7 +373,8 @@ function milFieldGroup(el){
 }
 function milRememberRole(g){
   if(!MIL_ROLES.includes(g)||!$('f-'+g)||storageProblem||conflict)return false;
-  return milLocalRemember({nome:s[g],mat:s[g+'Mat'],grad:s[g+'Grad']});
+  const ok=milLocalRemember({nome:s[g],mat:s[g+'Mat'],grad:s[g+'Grad']});
+  milAviso13($('milAviso-'+g),s[g],s[g+'Mat'],s[g+'Grad']);return ok;
 }
 function milFinish(e){
   const g=milFieldGroup(e.target);if(!g||milFieldGroup(e.relatedTarget)===g)return;
@@ -572,7 +574,7 @@ if(tab==='Alterações')h=panel('4. Alterações e conferência do serviço',`${
 if(tab==='Finalizar'){h=panel('5. Passagem de serviço',`<p class="form-instruction">Ao término do serviço, o Permanência deverá conferir as informações na aba Checkout e repassar as alterações e pendências ao substituto. Ao clicar em Encerrar serviço, o SIGEP arquivará os registros no Drive e solicitará automaticamente o download da Parte Diária em PDF. Confira o documento, realize a assinatura digital pelo Gov.br, baixe o arquivo assinado e anexe-o ao SIGEP para encaminhamento à P3. Leia as orientações apresentadas e clique em CIENTE. Na homologação, o encaminhamento será apenas simulado.</p><div class="fields">${rankField('Posto / graduação do substituto legal','proxGrad')}${milCampo('Nome do substituto legal','prox')}${milCampo('Matrícula do substituto legal (opcional)','proxMat')}</div><p>Fiz a passagem do serviço ao meu substituto legal, com as alterações e pendências registradas nesta parte diária e demais ordens em vigor.</p><div class="actions"><button class="danger" onclick="newShift()">Encerrar serviço</button></div><p class="muted">Confira previamente na aba Checkout. Após o encerramento confirmado, será solicitado o download do PDF e aberta a orientação de assinatura.</p>`)}
 if(tab==='Chaves de viaturas')h=panel('Controle de chaves de viaturas','<div id="chaves13Host"><p>Consultando chaves…</p></div>');
 if(tab==='Checkout')h=panel('Checkout — Conferência do serviço','<div id="conferencia"></div>');
-if(tab==='Histórico')h=historyPanel();const next=nav[nav.indexOf(tab)+1];$('app').innerHTML=h+(['Pessoas','Documentos','Checkout'].includes(tab)?'<p class="notice" id="duplicateNotice" role="status" hidden></p>':'')+(next?'<div class="actions" style="justify-content:flex-end"><button type="button" onclick="go(\''+next+'\')">Próximo →</button></div>':'');restoreDraft();if(tab==='Rotina')$('app').querySelectorAll('.routine-checklist textarea').forEach(resizeRoutineObs);refreshSaveStatus();if(tab==='Pessoas'&&preCadastroAtualizarStatus)preCadastroAtualizarStatus()}
+if(tab==='Histórico')h=historyPanel();const next=nav[nav.indexOf(tab)+1];$('app').innerHTML=h+(['Pessoas','Documentos','Checkout'].includes(tab)?'<p class="notice" id="duplicateNotice" role="status" hidden></p>':'')+(next?'<div class="actions" style="justify-content:flex-end"><button type="button" onclick="go(\''+next+'\')">Próximo →</button></div>':'');restoreDraft();if(tab==='Rotina')$('app').querySelectorAll('.routine-checklist textarea').forEach(resizeRoutineObs);refreshSaveStatus();if(tab==='Pessoas'&&preCadastroAtualizarStatus)preCadastroAtualizarStatus();milAtualizarAvisos13()}
 const val=id=>$(id).value.trim();function cadgLabel(p){return p.cadg==='NA'?'Não aplicável':p.cadg==='Realizada'?'Realizada — resultado não informado':p.cadg||''}
 function cadgNeedsReview(p){return !p.cadg||p.cadg==='Pendente'||p.cadg==='Realizada'||(p.cadg==='Com alterações'&&!p.cadgObs?.trim())}
 function cadgStamp(){return localDate().split('-').reverse().join('/')+' '+time()}
