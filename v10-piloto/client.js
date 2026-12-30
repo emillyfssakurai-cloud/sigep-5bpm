@@ -352,7 +352,7 @@ function clienteNuvemSIGEP_() {
     const pending=queued&&preNorm(queued.nome)===name?queued:null;
     const item=pending||confirmed||null;
     el.style.color=preError?'#9c343b':(pending||confirmed||n)?'#19753b':'';
-    el.textContent=preError?preError+(n?' ('+n+' pré-cadastro(s) aguardando confirmação.)':''):item?'Cadastro salvo com sucesso':n?'Cadastro salvo com sucesso':preCacheWarning;
+    el.textContent=preError?preError+(n?' ('+n+' pré-cadastro(s) aguardando confirmação.)':''):pending||n?'Cadastro salvo neste navegador — aguardando Drive.':confirmed?'Cadastro confirmado no Drive.':!navigator.onLine?'Sem conexão — consultando apenas os cadastros disponíveis localmente.':preCacheWarning;
     preRenderFicha(item,pending,confirmed);
   }
   function preNotify(){
@@ -364,11 +364,19 @@ function clienteNuvemSIGEP_() {
     catch(_){preCacheWarning='Cache persistente indisponível; os cadastros serão carregados do Drive quando houver conexão.';}
     preNotify();
   })();
-  function preLocalSearch(q){
-    const query=preNorm(q);if(query.length<3)return {rows:[],total:0};
+  function preCombinedRows(){
     const map=new Map(preCatalog.rows.map(p=>[p.doc,p]));
     for(const [doc,p] of prePending){const old=map.get(doc);if(!old||preNorm(old.nome)===preNorm(p.nome))map.set(doc,p);}
-    const rows=[...map.values()].filter(p=>preNorm(p.nome).includes(query)||p.doc.includes(query)).sort((a,b)=>{
+    return [...map.values()];
+  }
+  function preExact(q,field){
+    const query=preNorm(q);if(query.length<3)return null;
+    const matches=preCombinedRows().filter(p=>preNorm(p[field])===query);
+    return matches.length===1?matches[0]:null;
+  }
+  function preLocalSearch(q){
+    const query=preNorm(q);if(query.length<3)return {rows:[],total:0};
+    const rows=preCombinedRows().filter(p=>preNorm(p.nome).includes(query)||p.doc.includes(query)).sort((a,b)=>{
       const score=p=>p.doc===query||preNorm(p.nome)===query?0:preNorm(p.nome).startsWith(query)||p.doc.startsWith(query)?1:2;
       return score(a)-score(b)||a.nome.localeCompare(b.nome,'pt-BR');
     });
@@ -414,7 +422,8 @@ function clienteNuvemSIGEP_() {
     finally{preBusy=false;preLoadPending();preNotify();preSchedulePending(true);}
   }
   preCadastroBuscarLocal=preLocalSearch;
-  preCadastroMilitares13=()=>{const map=new Map(preCatalog.rows.filter(p=>p.cat==='PM').map(p=>[p.doc,p]));for(const p of prePending.values())if(p.cat==='PM')map.set(p.doc,p);return [...map.values()].map(p=>({nome:p.nome,mat:p.doc,grad:p.grad||''}));};
+  preCadastroExato13=preExact;
+  preCadastroMilitares13=()=>preCombinedRows().filter(p=>p.cat==='PM').map(p=>({nome:p.nome,mat:p.doc,grad:p.grad||''}));
   preCadastroAtualizarStatus=preStatus;
   preCadastroRegistrar=(p,automatic=false)=>{
     const item=preItem(p);if(!item){preLastDoc='';preLastName='';preError='Informe nome e documento válidos, usando dados fictícios na homologação.';preNotify();return;}
@@ -1172,8 +1181,8 @@ function clienteNuvemSIGEP_() {
     const results=document.createElement('div');results.className='field wide';form.append(results);
     const update=(input,other,isName)=>{
       results.replaceChildren();const q=input.value.trim();if(q.length<3)return;
-      const rows=milLocalSearch(q),exact=rows.filter(p=>milNorm(isName?p.nome:p.mat)===milNorm(q));
-      if(exact.length===1){other.value=isName?exact[0].mat:exact[0].nome;return;}
+      const rows=milLocalSearch(q),exact=milLocalRows().filter(p=>milNorm(isName?p.nome:p.mat)===milNorm(q));
+      if(exact.length===1&&(!other.value.trim()||milNorm(other.value)===milNorm(isName?exact[0].mat:exact[0].nome))){other.value=isName?exact[0].mat:exact[0].nome;return;}
       for(const p of rows){results.append(keyButton(p.nome+' · '+p.mat,()=>{nome.value=p.nome;mat.value=p.mat;results.replaceChildren();}));}
     };
     nome.oninput=()=>update(nome,mat,true);mat.oninput=()=>update(mat,nome,false);
@@ -1357,6 +1366,13 @@ function clienteNuvemSIGEP_() {
     if(!ready||blocked||closing||busy||conflict)return;
     if(pendingClose)await closeCloud(true);else await sync();
   }
+  // A consulta do catálogo é independente do salvamento do turno (10 min).
+  function preRefreshVisible(){
+    if(!document.hidden&&!closing&&!exitSaving&&navigator.onLine&&['Início','Serviço','Pessoas','Chaves de viaturas'].includes(tab))void syncPreCatalog();
+  }
+  setInterval(preRefreshVisible,60000);
+  document.addEventListener('visibilitychange',preRefreshVisible);
+  window.addEventListener('offline',preStatus);
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
