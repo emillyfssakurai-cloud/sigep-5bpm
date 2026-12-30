@@ -527,6 +527,7 @@ function doPost(e) {
       case 'buscarPreCadastro': if(a.length!==1)throw Error('Argumentos inválidos.');result=buscarPreCadastro_(...a);break;
       case 'salvarPreCadastro': if(a.length!==1)throw Error('Argumentos inválidos.');result=salvarPreCadastro_(...a);break;
       case 'chaves13Consultar': if(a.length!==0)throw Error('Argumentos inválidos.');result=chaves13Consultar_();break;
+      case 'chaves13Historico': if(a.length!==1)throw Error('Argumentos inválidos.');result=chaves13Historico_(a[0]);break;
       case 'chaves13Operar': if(a.length!==1)throw Error('Argumentos inválidos.');result=chaves13Operar_(a[0]);break;
       case 'cartilha13': if(a.length!==0)throw Error('Argumentos inválidos.');result=cartilha13_();break;
       case 'pdf13': if(a.length!==2)throw Error('Argumentos inválidos.');result=pdf13_(...a);break;
@@ -1070,6 +1071,31 @@ function chaves13Movimentos_(b){
   if(p.devolucao)rows.push({id:p.id+':d',tipo:'Devolução',em:p.devolucao.em,veiculo:p.veiculo,militar:m,retiradaEm:p.retirada.em});
  }
  return rows.sort((a,b)=>String(b.em).localeCompare(String(a.em))||b.id.localeCompare(a.id));
+}
+function chaves13BuscaNorm_(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();}
+function chaves13Pagina_(b,f){
+ if(!f||typeof f!=='object'||Array.isArray(f))throw Error('Filtro inválido.');
+ const q=chaves13BuscaNorm_(chaves13Texto_(f.q,120)),ano=chaves13Texto_(f.ano,4),mes=chaves13Texto_(f.mes,2),tipo=chaves13Texto_(f.tipo,10);
+ if(ano&&!/^\d{4}$/.test(ano)||mes&&!/^(0[1-9]|1[0-2])$/.test(mes)||tipo&&!['Retirada','Devolução'].includes(tipo))throw Error('Filtro inválido.');
+ const cursor=f.cursor;
+ if(cursor&&(typeof cursor!=='object'||!Number.isSafeInteger(cursor.offset)||cursor.offset<0||cursor.offset%50!==0||!Number.isSafeInteger(cursor.revision)))throw Error('Página inválida.');
+ if(cursor&&cursor.revision!==b.revision)return {revision:b.revision,rows:[],next:null,changed:true};
+ const offset=cursor?.offset||0,rows=[],tokens=q.split(/\s+/).filter(Boolean);
+ let count=0;
+ for(const m of chaves13Movimentos_(b)){
+  if(tipo&&m.tipo!==tipo)continue;
+  if(ano||mes){const d=Utilities.formatDate(new Date(m.em),'America/Campo_Grande','yyyy-MM');if(ano&&d.slice(0,4)!==ano||mes&&d.slice(5,7)!==mes)continue;}
+  const hay=chaves13BuscaNorm_([m.veiculo.prefixo,m.veiculo.placa,m.veiculo.modelo,m.veiculo.secao,m.veiculo.unidade,m.militar?.nome,m.militar?.matricula,m.militar?.graduacao].join(' '));
+  if(!tokens.every(t=>hay.includes(t)))continue;
+  if(count++<offset)continue;
+  rows.push(m);if(rows.length===51)break;
+ }
+ const next=rows.length>50?{revision:b.revision,offset:offset+50}:null;
+ return {revision:b.revision,rows:rows.slice(0,50),next,changed:false};
+}
+function chaves13Historico_(f){
+ verificarConta_(false);
+ return exclusivo_(()=>{const p=pastas_(),b=chaves13Ler_(p[0]);return chaves13Pagina_(b,f);});
 }
 function chaves13Consultar_(){
  verificarConta_(false);
