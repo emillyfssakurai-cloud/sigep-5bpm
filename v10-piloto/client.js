@@ -252,7 +252,11 @@ function clienteNuvemSIGEP_() {
     const alertHead=text('h3','ATENÇÃO — PROVIDÊNCIAS OBRIGATÓRIAS');alertHead.style.color='#a52222';dialog.append(alertHead);
     const ol=document.createElement('ol');for(const line of ['Localize e confira a Parte Diária em PDF na pasta Downloads.','Realize a assinatura digital pelo Gov.br.','Baixe o PDF assinado e confira a assinatura no VALIDAR.','Anexe exclusivamente o PDF assinado ao SIGEP.','Confira o texto de encaminhamento à P3 e confirme o envio (simulação nesta versão).'])ol.append(text('li',line));dialog.append(ol);
     const caution=text('p','Não encaminhe a Parte Diária sem assinatura. Homologação: nenhum e-mail real será enviado.');caution.style.color='#a52222';dialog.append(caution);
-    const btn=(label,fn)=>{const b=text('button',label);b.type='button';b.className='secondary';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){info.textContent=e.message;}finally{b.disabled=false;}};dialog.append(b);return b};
+    let entregaOcupada=false;
+    const bloqueios=new Map();
+    function atualizarBotoesEntrega(){for(const [b,disabled] of bloqueios)b.disabled=entregaOcupada||disabled;}
+    function bloquearEntrega(b,disabled){bloqueios.set(b,Boolean(disabled));atualizarBotoesEntrega();}
+    const btn=(label,fn)=>{const b=text('button',label);b.type='button';b.className='secondary';bloqueios.set(b,false);b.onclick=async()=>{if(entregaOcupada||bloqueios.get(b))return;entregaOcupada=true;atualizarBotoesEntrega();try{await fn();}catch(e){info.textContent=e.message;}finally{entregaOcupada=false;atualizarBotoesEntrega();}};dialog.append(b);return b};
     let pdfUrl13=null;
     const pdfPreview=text('a','Visualizar Parte Diária em PDF');pdfPreview.target='_blank';pdfPreview.rel='noopener noreferrer';pdfPreview.hidden=true;pdfPreview.style.cssText='display:block;margin:12px 0';dialog.append(pdfPreview);
     const pdfSave=text('a','Baixar PDF novamente');pdfSave.hidden=true;pdfSave.style.cssText='display:block;margin:12px 0';dialog.append(pdfSave);
@@ -270,18 +274,20 @@ function clienteNuvemSIGEP_() {
     const val=text('a','Validar assinatura eletrônica');val.href='https://validar.iti.gov.br/';val.target='_blank';val.rel='noopener noreferrer';val.style.cssText='display:block;margin:12px 0';dialog.append(val);
     const f=document.createElement('input');f.type='file';f.accept='.pdf,application/pdf';dialog.append(text('label','Anexar PDF assinado'),f);
     const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';label.append(check,document.createTextNode(' Confirmei a assinatura no VALIDAR e conferi a Parte Diária.'));dialog.append(label);
+    f.addEventListener('change',()=>{check.checked=false;});
     const arquivar=btn('Arquivar PDF assinado',async()=>{if(!f.files?.[0]||!check.checked)throw Error('Selecione o PDF assinado e confirme a conferência.');if(f.files[0].size>8*1024*1024)throw Error('PDF acima de 8 MB.');await rpc('anexarAssinado13',month,id,await toBase64(f.files[0]),true);await atualizarEnvio13();});
     const baixarAssinado=btn('Baixar PDF assinado',async()=>downloadPdf13(await rpc('baixarAssinado13',month,id)));
     const preview=text('pre','Consultando o encaminhamento…');preview.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;background:#edf3f7;padding:12px;max-height:320px;overflow:auto';dialog.append(text('h3','E-mail à P3 — prévia automática'),preview);
     const situacao=text('p','Verificando anexo…');situacao.setAttribute('role','status');dialog.append(situacao);
-    let ultimoEnvio=null;
+    let ultimoEnvio=null,consultaEnvioSeq=0;
     async function atualizarEnvio13(){
-      const data=await rpc('envioStatus13',month,id);if(!dialog.isConnected)return;
+      const seq=++consultaEnvioSeq;
+      const data=await rpc('envioStatus13',month,id);if(!dialog.isConnected||seq!==consultaEnvioSeq)return;
       ultimoEnvio=data;
       preview.textContent='De: '+data.remetente+'\nPara: '+data.destinatario+'\nAssunto: '+data.assunto+'\nAnexo: '+(data.anexo?.nome||'Aguardando PDF assinado')+'\n\n'+data.corpo;
       const concluido=data.status==='simulado';
       situacao.textContent=data.erroAnexo|| (concluido?'Simulação registrada em '+new Date(data.simuladoEm).toLocaleString('pt-BR',{timeZone:'America/Campo_Grande'})+' — nenhum e-mail real enviado.':data.anexo?'PDF assinado arquivado; conferência declarada pelo operador. Pronto para simulação.':'Aguardando PDF assinado.');
-      simular.disabled=!data.podeSimular;baixarAssinado.disabled=!data.anexo;arquivar.disabled=concluido;f.disabled=concluido;check.disabled=concluido;
+      bloquearEntrega(simular,!data.podeSimular);bloquearEntrega(baixarAssinado,!data.anexo);bloquearEntrega(arquivar,concluido);f.disabled=concluido;check.disabled=concluido;
     }
     btn('Atualizar situação do encaminhamento',atualizarEnvio13);
     const simular=btn('Simular envio à P3',async()=>{
@@ -289,12 +295,12 @@ function clienteNuvemSIGEP_() {
       if(!atual.podeSimular||!ultimoEnvio?.anexo||ultimoEnvio.anexo.sha256!==atual.anexo?.sha256){await atualizarEnvio13();throw Error('Confira o anexo e a situação atualizada antes de continuar.');}
       if(!confirm('Confirma a simulação do encaminhamento para '+atual.destinatario+' com o PDF assinado? Nenhum e-mail real será enviado.'))return;
       await rpc('simularEnvio13',month,id);await atualizarEnvio13();
-    });simular.disabled=true;baixarAssinado.disabled=true;
+    });bloquearEntrega(simular,true);bloquearEntrega(baixarAssinado,true);
     const done=btn('CIENTE',()=>{if(auto&&!pdfUrl13)throw Error('O PDF ainda não foi confirmado. Utilize a opção de tentar novamente.');reconhecerEntrega13(month,id);dialog.close();});done.style.cssText='display:block;margin-top:16px;background:#19753b;color:white';dialog.addEventListener('cancel',e=>e.preventDefault());dialog.addEventListener('close',()=>{if(pdfUrl13){const url=pdfUrl13;setTimeout(()=>URL.revokeObjectURL(url),180000);}entregaAtiva13=false;dialog.remove();});
     document.body.append(dialog);dialog.showModal();
     void atualizarEnvio13().catch(e=>{situacao.textContent=e.message;});
     if(auto){try{await prepararPdf13(true);if(dialog.isConnected)window.open(gov.href,'_blank','noopener,noreferrer');}catch(e){retryPdf.hidden=false;info.textContent='Serviço arquivado, mas PDF automático não confirmado: '+e.message+' Use a opção de tentar novamente.';}}
-    else{try{const st=await rpc('envioStatus13',month,id);await prepararPdf13(false);info.textContent='PDF original disponível. Situação: '+st.status;}catch(e){retryPdf.hidden=false;info.textContent=e.message;}}
+    else{try{await prepararPdf13(false);}catch(e){retryPdf.hidden=false;info.textContent=e.message;}}
   }
 
   async function preencherNumero13(){
