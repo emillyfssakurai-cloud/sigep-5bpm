@@ -332,7 +332,7 @@ function clienteNuvemSIGEP_() {
   // A fila de gravações fica separada do rascunho e só é descartada após confirmação.
   const prePrefix=STORAGE_KEY+'-pre-cadastro-';
   const preDBName=STORAGE_KEY+'-cache-catalogo';
-  let preCatalog={version:1,revision:-1,rows:[]},prePending=new Map(),preBusy=false,preError='',preCacheWarning='',preRetryTimer=null,preLastDoc='',preLastName='',preFichaAberta=false,preFichaDoc='';
+  let preCatalog={version:1,revision:-1,rows:[]},prePending=new Map(),preBusy=false,preError='',preCacheWarning='',preRetryTimer=null,preLastDoc='',preLastName='';
   const PRE_SEND_DELAY=60000,PRE_RETRY_DELAY=30000;
   function preNorm(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim().replace(/\s+/g,' ')}
   function preItem(p){
@@ -397,35 +397,19 @@ function clienteNuvemSIGEP_() {
       tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||Error('Falha no cache'));tx.onabort=()=>reject(tx.error||Error('Cache não gravado'));
     });}finally{db.close();}
   }
-  function preRenderFicha(item,pending,confirmed){
-    const box=$('preCadastroFicha'),title=$('preCadastroFichaTitulo'),body=$('preCadastroFichaDados');
-    if(!box||!title||!body)return;
-    box.hidden=!item;
-    if(!item){body.replaceChildren();preFichaDoc='';preFichaAberta=false;return;}
-    if(preFichaDoc!==item.doc){preFichaDoc=item.doc;preFichaAberta=false;}
-    title.textContent='Ver pré-cadastro — '+item.nome;
-    body.replaceChildren();
-    for(const [label,value] of [['Nome completo',item.nome],['Documento / matrícula',item.doc],['Categoria',({V:'Visitante',PS:'Prestador de serviço',PM:'Militar de outra unidade'})[item.cat]],['Posto / graduação',item.grad],['Salvamento',pending?'Salvo neste navegador; envio ao Drive pendente.':confirmed?'Confirmado no Google Drive.':'']]){
-      if(!value)continue;
-      const line=document.createElement('div'),key=document.createElement('strong');
-      key.textContent=label+': ';line.append(key,document.createTextNode(value));body.append(line);
-    }
-    box.open=preFichaAberta;
-    box.ontoggle=()=>{if(preFichaDoc===item.doc)preFichaAberta=box.open;};
-  }
   function preStatus(){
     const el=$('preCadastroStatus');if(!el)return;
-    const n=prePending.size;
-    // Ao reabrir com a identificação no formulário, recuperar a ficha local/confirmada.
     const formDoc=preNorm($('pd-0')?.value),formName=preNorm($('pn-0')?.value);
-    const doc=preLastDoc||formDoc,name=preLastName||formName;
+    const hasForm=Boolean(formDoc||formName),doc=hasForm?formDoc:preLastDoc,name=hasForm?formName:preLastName;
     const confirmed=preCatalog.rows.find(p=>p.doc===doc&&preNorm(p.nome)===name);
-    const queued=prePending.get(doc);
-    const pending=queued&&preNorm(queued.nome)===name?queued:null;
-    const item=pending||confirmed||null;
-    el.style.color=preError?'#9c343b':(pending||confirmed||n)?'#19753b':'';
-    el.textContent=preError?preError+(n?' ('+n+' pré-cadastro(s) aguardando confirmação.)':''):pending||n?'Cadastro salvo neste navegador — aguardando Drive.':confirmed?'Cadastro confirmado no Drive.':!navigator.onLine?'Sem conexão — consultando apenas os cadastros disponíveis localmente.':preCacheWarning;
-    preRenderFicha(item,pending,confirmed);
+    const queued=prePending.get(doc),pending=queued&&preNorm(queued.nome)===name?queued:null;
+    const relevantError=preError&&(!hasForm||doc===preLastDoc&&name===preLastName);
+    if(relevantError)sigepCadastroAviso13(el,'erro',preError);
+    else if(pending)sigepCadastroAviso13(el,'ok','salvo neste navegador; envio ao Drive pendente.');
+    else if(confirmed)sigepCadastroAviso13(el,'ok','confirmado no Drive.');
+    else if(!navigator.onLine)sigepCadastroAviso13(el,'info','Sem conexão — consulte os cadastros locais.');
+    else if(preCacheWarning)sigepCadastroAviso13(el,'info',preCacheWarning);
+    else sigepCadastroAviso13(el);
   }
   function preNotify(){
     preStatus();if(typeof atualizarSugestoesPreCadastro==='function')atualizarSugestoesPreCadastro();
@@ -511,7 +495,9 @@ function clienteNuvemSIGEP_() {
     if(pending&&JSON.stringify(pending)===JSON.stringify(item)){preNotify();return;}
     if(!pending&&confirmed&&JSON.stringify(confirmed)===JSON.stringify(item)){preError='';preNotify();return;}
     try{
-      localStorage.setItem(prePrefix+item.doc,JSON.stringify({...item,dueAt:Date.now()+PRE_SEND_DELAY}));
+      const raw=JSON.stringify({...item,dueAt:Date.now()+PRE_SEND_DELAY});
+      localStorage.setItem(prePrefix+item.doc,raw);
+      if(localStorage.getItem(prePrefix+item.doc)!==raw)throw Error('Gravação local não confirmada.');
       prePending.set(item.doc,item);preError='';preNotify();preSchedulePending();
     }catch(e){preError='Entrada preservada, mas o pré-cadastro não foi salvo: '+e.message;preNotify();}
   };
@@ -1407,12 +1393,15 @@ function clienteNuvemSIGEP_() {
     if(!keySelectedId&&keySearch.trim()){
       const results=document.createElement('div');results.className='field wide';results.setAttribute('aria-label','Sugestões de viaturas');
       for(const v of keyFleetSuggestions(all,keySearch)){
-        const btn=keyButton([v.prefixo,v.placa,v.modelo,v.secao,v.unidade].filter(Boolean).join(' · ')+(v.ativo?'':' · Inativa'),()=>{keySelectedId=v.id;keySearch=v.prefixo;keyDraw();});
-        btn.style.cssText='display:block;width:100%;text-align:left;margin:4px 0;white-space:normal';results.append(btn);
+        const btn=sigepCadastroSugestao13(v.prefixo+' — '+v.placa,[v.modelo,[v.secao,v.unidade,v.ativo?'':'Inativa'].filter(Boolean).join(' · ')],()=>{keySelectedId=v.id;keySearch=v.prefixo;keyDraw();});
+        results.append(btn);
       }
       if(results.childElementCount)host.append(results);
       else host.append(keyText('p',keyData?'Nenhuma viatura cadastrada com esta identificação. Utilize Cadastrar viatura.':'Nenhuma correspondência no cache. Consulte o Drive antes de cadastrar.'));
     }
+    const aviso=document.createElement('small');aviso.setAttribute('role','status');aviso.setAttribute('aria-live','polite');search.parentElement.append(aviso);
+    const sel=keySelectedId&&all.find(v=>v.id===keySelectedId);
+    if(sel){const local=waiting.some(v=>v.id===sel.id)&&!keyData?.viaturas.some(v=>v.id===sel.id);if(local&&keyError)sigepCadastroAviso13(aviso,'erro','Salvo no navegador; Drive não confirmado. '+keyError);else if(local)sigepCadastroAviso13(aviso,'ok','salvo neste navegador; envio ao Drive pendente.');else if(keyData)sigepCadastroAviso13(aviso,'ok','confirmado no Drive.');else sigepCadastroAviso13(aviso,'info','Cadastro no cache; confirmação do Drive pendente.');}else sigepCadastroAviso13(aviso);
     if(keySelectedId||keySearch.trim())host.append(keyButton('Mostrar todas as viaturas',()=>{keySelectedId='';keySearch='';keyDraw();}));
     const matches=all.filter(v=>keySelectedId?v.id===keySelectedId:keyFleetMatch(v,keySearch));
     const resumo=keyData?.resumo;
