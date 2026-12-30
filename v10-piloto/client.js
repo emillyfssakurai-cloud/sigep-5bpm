@@ -292,7 +292,7 @@ function clienteNuvemSIGEP_() {
     const pending=queued&&preNorm(queued.nome)===name?queued:null;
     const item=pending||confirmed||null;
     el.style.color=preError?'#9c343b':(pending||confirmed||n)?'#19753b':'';
-    el.textContent=preError?preError+(n?' ('+n+' pré-cadastro(s) aguardando confirmação.)':''):pending?(!navigator.onLine?'Pré-cadastro salvo no navegador — aguardando conexão.':'Pré-cadastro salvo no navegador — envio ao Drive após 1 minuto.'):confirmed?'Pré-cadastro confirmado no Drive.':n?n+' pré-cadastro(s) aguardando confirmação no Drive.':preCacheWarning;
+    el.textContent=preError?preError+(n?' ('+n+' pré-cadastro(s) aguardando confirmação.)':''):item?'Cadastro salvo com sucesso':n?'Cadastro salvo com sucesso':preCacheWarning;
     preRenderFicha(item,pending,confirmed);
   }
   function preNotify(){
