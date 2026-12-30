@@ -1,5 +1,5 @@
 // SIGEP 13: ambiente separado, acesso autenticado; somente dados de teste até homologação.
-import {authConfigured,hasSession,tryLogin,loginPage,expiredCookie} from './auth-session.mjs';
+import {authConfigured,hasSession,tryLogin,loginPage,expiredCookie,issueSession} from './auth-session.mjs';
 const ORIGIN = "https://sigep-5bpm-v13.bpmcoxim.workers.dev";
 const encoder = new TextEncoder();
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,"0")).join("");
@@ -52,7 +52,9 @@ export default {
         if(url.pathname.startsWith("/api/"))return json({ok:false,error:"Sessão expirada ou acesso não autorizado."},401);
         return request.method==="GET"?redirect("/entrar"):reply("Acesso não autorizado.",401);
       }
-      if(url.pathname==="/api/session"&&request.method==="GET")return json({ok:true});
+      if(url.pathname==="/api/session"&&request.method==="GET"){
+        const r=json({ok:true});r.headers.set("Set-Cookie",await issueSession(env,ORIGIN));return r;
+      }
     }catch{return reply("Não foi possível validar o acesso.",503);}
     if(url.pathname==="/teste"&&request.method==="GET"){
       try{const result=await google(env,{method:"lerNuvem",args:[]});return result.ok?reply("SIGEP 13 — Conexão com Google Drive confirmada!"):reply("Conexão não confirmada.",502);}
@@ -62,6 +64,7 @@ export default {
       if(!env.ASSETS)return reply("Interface ainda não implantada.",503);
       const asset=await env.ASSETS.fetch(new Request(ORIGIN+"/",request));
       const h=new Headers(asset.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);
+      h.set("Set-Cookie",await issueSession(env,ORIGIN));
       return new Response(asset.body,{status:asset.status,headers:h});
     }
     if(url.pathname!=="/api/sigep")return reply("Não encontrado.",404);
