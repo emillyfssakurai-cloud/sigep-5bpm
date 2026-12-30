@@ -1,13 +1,23 @@
 {
-  "name": "sigep-5bpm",
+  "name": "sigep-5bpm-v13",
   "main": "worker-cloudflare.mjs",
   "compatibility_date": "2026-12-28",
   "workers_dev": true,
   "preview_urls": false,
-  "keep_vars": true,
+  "keep_vars": false,
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
     "run_worker_first": true
-  }
+  },
+  "ratelimits": [
+    {
+      "name": "SIGEP_LOGIN_LIMIT",
+      "namespace_id": "130513",
+      "simple": {
+        "limit": 8,
+        "period": 60
+      }
+    }
+  ]
 }
