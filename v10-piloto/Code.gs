@@ -1446,7 +1446,7 @@ function parteArquivada13_(p,month,id){
 }
 function nomePdf13_(entry){
  const a=entry.state,num=String(a.num||'').trim().replace(/\s*[/_-]\s*\d{4}$/,'').replace(/[^0-9]/g,'').slice(0,12);
- const turno=['1','2'].includes(String(a.turno))?String(a.turno)+'º turno':'Turno';
+ const turno=String(a.turno)==='24'?'24 horas':['1','2'].includes(String(a.turno))?String(a.turno)+'º turno':'Turno';
  const data=d=>String(d||'').slice(0,10).split('-').reverse().join('-');
  return 'Parte Diária Permanência '+num+'-'+String(a.ini||'').slice(0,4)+' - '+turno+' - Serviço de '+data(a.ini)+' a '+data(a.fim)+'.pdf';
 }
@@ -1484,10 +1484,11 @@ function envioResumo13_(a){
  const identificar=(grad,nome,mat)=>limpa([grad,nome].map(v=>String(v??'').trim()).filter(Boolean).join(' '))+(String(mat??'').trim()?' — Matrícula: '+String(mat).trim():'');
  const labels={C:'Cumprida',P:'Pendente',NA:'Não aplicável'};
  const ingressos=people.filter(x=>!x.herdado),recebidos=docs.filter(x=>!x.herdado);
- const assunto='SIGEP – Encaminhamento da Parte Diária nº '+num+' – '+s.ini+' – '+s.turno+'º turno';
+ const turno=String(s.turno)==='24'?'24 horas':['1','2'].includes(String(s.turno))?String(s.turno)+'º turno':'Turno não informado';
+ const assunto='SIGEP – Encaminhamento da Parte Diária nº '+num+' – '+s.ini+' – '+turno;
  const corpo=[
  'Chefe da P3,','','Encaminho, para conhecimento e providências pertinentes, a Parte Diária do serviço de Permanência do 5º Batalhão de Polícia Militar, para assinatura conferida e encaminhamento conforme o procedimento do SIGEP.','','IDENTIFICAÇÃO DO SERVIÇO',
- 'Parte Diária nº: '+num,'Período: '+s.ini+' '+s.hi+' a '+s.fim+' '+s.hf,'Turno: '+s.turno+'º turno','Permanência responsável: '+id,
+ 'Parte Diária nº: '+num,'Período: '+s.ini+' '+s.hi+' a '+s.fim+' '+s.hf,'Turno: '+turno,'Permanência responsável: '+id,
  '','ROTINA DO SERVIÇO','Atividades cumpridas: '+rot.filter(x=>x.status==='C').length+' de '+rot.length,
  ...rot.map((r,i)=>(i+1)+'. '+(atividades[i]||'Atividade')+' — '+(labels[r.status]||limpa(r.status))+(r.obs?.trim()?' | '+r.obs.trim():'')+(r.status==='P'&&r.repasse?.rotina?' | Providência: '+r.repasse.rotina:'')),
  '','PESSOAS E DOCUMENTOS','Pessoas que ingressaram: '+ingressos.length,
