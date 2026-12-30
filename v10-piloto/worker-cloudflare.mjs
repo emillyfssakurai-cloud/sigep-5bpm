@@ -1,5 +1,6 @@
-// SIGEP 11: piloto público sem senha, independente de IP; somente dados fictícios.
-const ORIGIN = "https://sigep-5bpm.bpmcoxim.workers.dev";
+// SIGEP 13: ambiente separado, acesso autenticado; somente dados de teste até homologação.
+import {authConfigured,hasSession,tryLogin,loginPage,expiredCookie} from './auth-session.mjs';
+const ORIGIN = "https://sigep-5bpm-v13.bpmcoxim.workers.dev";
 const encoder = new TextEncoder();
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,"0")).join("");
 const headers = {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","X-Robots-Tag":"noindex, nofollow"};
@@ -31,14 +32,33 @@ export default {
   async fetch(request,env){
     const url=new URL(request.url);
     if(url.origin!==ORIGIN)return reply("Endereço não autorizado.",403);
-    // Piloto público: somente dados fictícios; não utilizar para registros operacionais.
-    // Links antigos encaminham para a página inicial sem a chave.
-    if(url.pathname==="/entrar"&&request.method==="GET")return new Response(null,{status:303,headers:{...headers,Location:ORIGIN+"/#","Set-Cookie":"__Host-sigep_session=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"}});
+    if(!authConfigured(env))return reply("SIGEP: acesso ainda não configurado.",503);
+    const redirect=(path,cookie)=>new Response(null,{status:303,headers:{...headers,Location:ORIGIN+path,...(cookie?{"Set-Cookie":cookie}:{})}});
+    const login=(message="",status=200)=>new Response(loginPage(message),{status,headers:{...headers,"Content-Type":"text/html; charset=utf-8","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'","Permissions-Policy":"camera=(), microphone=(), geolocation=()"}});
+    try{
+      if(url.pathname==="/entrar"){
+        if(request.method==="GET")return await hasSession(request,env,ORIGIN)?redirect("/"):login();
+        const result=await tryLogin(request,env,ORIGIN);
+        if(result.status===303)return redirect("/",result.cookie);
+        if(result.status===401)return login("Senha incorreta.",401);
+        if(result.status===429)return login("Muitas tentativas. Aguarde um minuto e tente novamente.",429);
+        return reply("Solicitação não permitida.",result.status);
+      }
+      if(url.pathname==="/sair"){
+        if(request.method!=="POST"||request.headers.get("Origin")!==ORIGIN)return reply("Solicitação não permitida.",403);
+        return redirect("/entrar",expiredCookie());
+      }
+      if(!await hasSession(request,env,ORIGIN)){
+        if(url.pathname.startsWith("/api/"))return json({ok:false,error:"Sessão expirada ou acesso não autorizado."},401);
+        return request.method==="GET"?redirect("/entrar"):reply("Acesso não autorizado.",401);
+      }
+      if(url.pathname==="/api/session"&&request.method==="GET")return json({ok:true});
+    }catch{return reply("Não foi possível validar o acesso.",503);}
     if(url.pathname==="/teste"&&request.method==="GET"){
-      try{const result=await google(env,{method:"lerNuvem",args:[]});return result.ok?reply("SIGEP 11.0 - Conexão com Google Drive confirmada!"):reply("Conexão não confirmada.",502);}
+      try{const result=await google(env,{method:"lerNuvem",args:[]});return result.ok?reply("SIGEP 13 — Conexão com Google Drive confirmada!"):reply("Conexão não confirmada.",502);}
       catch{return reply("Falha na conexão com Google Drive.",502);}
     }
-    if(url.pathname==="/"&&request.method==="GET"){
+    if((url.pathname==="/"||url.pathname==="/index.html")&&request.method==="GET"){
       if(!env.ASSETS)return reply("Interface ainda não implantada.",503);
       const asset=await env.ASSETS.fetch(new Request(ORIGIN+"/",request));
       const h=new Headers(asset.headers);for(const [k,v] of Object.entries(headers))h.set(k,v);
