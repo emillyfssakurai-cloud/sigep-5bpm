@@ -1489,7 +1489,7 @@ function clienteNuvemSIGEP_() {
     const resumo={disponiveis:viaturas.filter(v=>v.ativo&&v.condicao==='Disponível'&&!open.has(v.id)).length,pendentes:abertos,alteracoes:viaturas.filter(v=>v.ativo&&v.condicao!=='Disponível'&&!open.has(v.id))};
     return {viaturas,abertos,movimentos,resumo,pending};
   }
-  function keyView13(queue=keyQueue()){return keyProject13(keyData||keyCached?.data,queue,localServiceId);}
+  function keyView13(queue){if(!queue)try{queue=keyQueue();}catch(_){queue=[];}return keyProject13(keyData||keyCached?.data,queue,localServiceId);}
   const keyPlateNorm=v=>keyNorm(v).replace(/[\s-]/g,'');
   function keyFleetCombine(confirmed,waiting){
     const map=new Map(confirmed.map(v=>[v.id,v]));for(const v of waiting)map.set(v.id,{...map.get(v.id),...v});return [...map.values()];
@@ -1530,8 +1530,10 @@ function clienteNuvemSIGEP_() {
   async function keyFlush(force=false){
     if(sessaoRevogada13||keyBusy||!navigator.onLine||closing||exitSaving&&!force)return false;
     keyBusy=true;clearTimeout(keyTimer);keyTimer=null;
+    const confirmados=[];
+    const liberarConfirmados=()=>{for(const row of confirmados)if(localStorage.getItem(row.k)===row.raw)localStorage.removeItem(row.k);};
     try{
-      const rows=keyQueue().filter(r=>force||r.due<=Date.now()),confirmados=[];
+      const rows=keyQueue().filter(r=>force||r.due<=Date.now());
       if(rows.length){
         if(!ready&&!busy)await boot();
         if(!ready||busy||blocked||conflict||pendingClose)throw Error('Sincronize o serviço antes de enviar as chaves.');
@@ -1547,8 +1549,12 @@ function clienteNuvemSIGEP_() {
         }
       }
       // Manter a fila até a nova situação do servidor chegar. Repetições usam o mesmo opId.
-      await keyRefresh();for(const row of confirmados)if(localStorage.getItem(row.k)===row.raw)localStorage.removeItem(row.k);keyError='';return true;
-    }catch(e){keyError=String(e.message||e);return false;}
+      await keyRefresh();liberarConfirmados();keyError='';return true;
+    }catch(e){
+      // Uma falha posterior não oculta uma operação anterior confirmada.
+      try{await keyRefresh();liberarConfirmados();}catch(_){}
+      keyError=String(e.message||e);return false;
+    }
     finally{
       keyBusy=false;keyDraw();
       if(!exitSaving&&!closing){
