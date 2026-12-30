@@ -29,6 +29,13 @@ if(!oldDraft.test(html))throw Error('Quadro de rascunho original não localizado
 html=html.replace(oldDraft,'<div id="saveState" role="status" hidden></div>');
 if(!html.includes('<meta name="referrer" content="same-origin">')||html.includes('<meta name="referrer" content="no-referrer">'))throw Error('Política de origem incompatível com login e sincronização');
 const client=readFileSync(join(dir,'client.js'),'utf8');
+// Modelo único de e-mail, utilizado também antes do arquivamento.
+const server=readFileSync(join(dir,'Code.gs'),'utf8');
+const emailStart=server.indexOf('function envioResumo13_(a){'),emailEnd=server.indexOf('function digestPdf13_(',emailStart);
+if(emailStart<0||emailEnd<emailStart)throw Error('Modelo de e-mail não localizado.');
+const emailCode=server.slice(emailStart,emailEnd);
+if(/<\/script/i.test(emailCode))throw Error('Modelo de e-mail inválido.');
+
 const localPdf=readFileSync(join(dir,'pdf-local.js'),'utf8');
 function lib(name,version,file){
   const root=join(dir,'node_modules',name);
@@ -38,6 +45,6 @@ function lib(name,version,file){
 }
 const pdfLib=lib('jspdf','4.2.1','jspdf.umd.min.js')+'\n'+lib('jspdf-autotable','5.0.9','jspdf.plugin.autotable.min.js');
 if(!html.includes("STORAGE_KEY='sigep-v13-homologacao-v1'")||!html.endsWith('</body></html>')||/<\/script/i.test(client))throw Error('Modelo ou cliente inesperado');
-html=html.replace('</body></html>',()=>'<script>const SIGEP_GATEWAY='+JSON.stringify(gateway)+';\n'+pdfLib+'\n'+localPdf+'\n'+client+'</'+'script></body></html>');
+html=html.replace('</body></html>',()=>'<script>const SIGEP_GATEWAY='+JSON.stringify(gateway)+';\n'+pdfLib+'\n'+localPdf+'\n'+emailCode+'\n'+client+'</'+'script></body></html>');
 mkdirSync(join(dir,'dist'),{recursive:true});writeFileSync(join(dir,'dist','index.html'),html);
 console.log('Interface de homologação gerada em v10-piloto/dist/index.html');
