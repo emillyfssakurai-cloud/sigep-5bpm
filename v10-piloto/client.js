@@ -200,7 +200,8 @@ function clienteNuvemSIGEP_() {
   // A fila de gravações fica separada do rascunho e só é descartada após confirmação.
   const prePrefix=STORAGE_KEY+'-pre-cadastro-';
   const preDBName=STORAGE_KEY+'-cache-catalogo';
-  let preCatalog={version:1,revision:-1,rows:[]},prePending=new Map(),preBusy=false,preAgain=false,preError='',preCacheWarning='',preRetryTimer=null,prePriorityKey='',preLastDoc='',preLastName='';
+  let preCatalog={version:1,revision:-1,rows:[]},prePending=new Map(),preBusy=false,preError='',preCacheWarning='',preRetryTimer=null,preLastDoc='',preLastName='';
+  const PRE_SEND_DELAY=60000,PRE_RETRY_DELAY=30000;
   function preNorm(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim().replace(/\s+/g,' ')}
   function preItem(p){
     if(!p||typeof p!=='object')return null;
@@ -210,6 +211,26 @@ function clienteNuvemSIGEP_() {
     return {nome,doc,cat,grad};
   }
   function preKeys(){return Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).filter(k=>k&&k.startsWith(prePrefix))}
+  function preQueueRead(k){
+    const raw=localStorage.getItem(k);if(!raw)return null;
+    try{
+      const x=JSON.parse(raw),item=preItem(x);
+      if(!item||k!==prePrefix+item.doc)return null;
+      return {k,raw,item,dueAt:Number.isSafeInteger(x.dueAt)&&x.dueAt>=0?x.dueAt:0};
+    }catch(_){return null;}
+  }
+  // O horário de envio fica salvo junto ao item local, inclusive após reabrir a página.
+  // A sincronização periódica e a reconexão respeitam o mesmo horário.
+  function preSchedulePending(retryOverdue=false){
+    if(preRetryTimer!==null){clearTimeout(preRetryTimer);preRetryTimer=null;}
+    if(preBusy||!navigator.onLine)return;
+    try{
+      const now=Date.now(),items=preKeys().map(preQueueRead).filter(Boolean);
+      if(!items.length)return;
+      const delay=Math.min(...items.map(x=>x.dueAt>now?x.dueAt-now:retryOverdue?PRE_RETRY_DELAY:0));
+      preRetryTimer=setTimeout(()=>{preRetryTimer=null;void syncPreCatalog()},Math.max(0,delay));
+    }catch(e){preError='Não foi possível agendar o envio: '+e.message;preStatus();}
+  }
   function preLoadPending(){
     const next=new Map();
     try{for(const k of preKeys()){const raw=localStorage.getItem(k);if(!raw)continue;let item;try{item=preItem(JSON.parse(raw))}catch(_){}if(item&&k===prePrefix+item.doc)next.set(item.doc,item)}prePending=next;}
@@ -250,7 +271,7 @@ function clienteNuvemSIGEP_() {
     const confirmed=preCatalog.rows.find(p=>p.doc===preLastDoc&&preNorm(p.nome)===preLastName);
     const pending=prePending.has(preLastDoc);
     el.style.color=preError?'#9c343b':pending||n?'#805600':confirmed?'#19753b':'';
-    el.textContent=preError?preError+(n?' ('+n+' pré-cadastro(s) aguardando confirmação.)':''):pending||n?'Pré-cadastro salvo no navegador — aguardando confirmação no Drive.':confirmed?'Pré-cadastro confirmado no Drive.':preCacheWarning;
+    el.textContent=preError?preError+(n?' ('+n+' pré-cadastro(s) aguardando confirmação.)':''):pending||n?(!navigator.onLine?'Pré-cadastro salvo no navegador — aguardando conexão.':'Pré-cadastro salvo no navegador — envio ao Drive após 1 minuto.'):confirmed?'Pré-cadastro confirmado no Drive.':preCacheWarning;
   }
   function preNotify(){
     preStatus();if(typeof atualizarSugestoesPreCadastro==='function')atualizarSugestoesPreCadastro();
@@ -282,19 +303,19 @@ function clienteNuvemSIGEP_() {
     }
     preNotify();
   }
-  async function syncPreCatalog(requestAgain=false){
-    if(!navigator.onLine)return;
-    if(preBusy){if(requestAgain)preAgain=true;return;}
+  async function syncPreCatalog(){
+    if(!navigator.onLine||preBusy)return;
     preBusy=true;clearTimeout(preRetryTimer);preRetryTimer=null;
     try{
       await preInit;
       preLoadPending();
       const confirmed=[],errors=[];
-      const keys=preKeys();if(prePriorityKey&&keys.includes(prePriorityKey)){keys.splice(keys.indexOf(prePriorityKey),1);keys.unshift(prePriorityKey);}
-      for(const k of keys.slice(0,20)){
-        const raw=localStorage.getItem(k);if(!raw)continue;
+      const due=preKeys().map(preQueueRead).filter(x=>x&&x.dueAt<=Date.now()).sort((a,b)=>a.dueAt-b.dueAt);
+      for(const queued of due.slice(0,20)){
+        // Uma edição em outra aba pode ter alterado o prazo desde a leitura inicial.
+        const current=preQueueRead(queued.k);if(!current||current.dueAt>Date.now())continue;
+        const {k,raw,item}=current;
         try{
-          const item=preItem(JSON.parse(raw));if(!item||k!==prePrefix+item.doc)throw Error('Pré-cadastro local inválido.');
           const data=await rpc('salvarPreCadastro',item);if(data?.saved!==true)throw Error('Pré-cadastro não confirmado.');
           confirmed.push({k,raw,item});
         }catch(e){errors.push(String(e.message||e));}
@@ -308,7 +329,7 @@ function clienteNuvemSIGEP_() {
       }catch(e){errors.push('Não foi possível atualizar o catálogo do Drive: '+e.message);}
       preError=errors.length?errors[0]:'';
     }catch(e){preError='Não foi possível sincronizar os pré-cadastros: '+e.message;}
-    finally{preBusy=false;preLoadPending();preNotify();if(preAgain){preAgain=false;void syncPreCatalog();}else if(prePending.size&&navigator.onLine){clearTimeout(preRetryTimer);preRetryTimer=setTimeout(()=>{preRetryTimer=null;void syncPreCatalog()},30000);}}
+    finally{preBusy=false;preLoadPending();preNotify();preSchedulePending(true);}
   }
   preCadastroBuscarLocal=preLocalSearch;
   preCadastroAtualizarStatus=preStatus;
@@ -326,11 +347,11 @@ function clienteNuvemSIGEP_() {
     if(pending&&JSON.stringify(pending)===JSON.stringify(item)){preNotify();return;}
     if(!pending&&confirmed&&JSON.stringify(confirmed)===JSON.stringify(item)){preError='';preNotify();return;}
     try{
-      localStorage.setItem(prePrefix+item.doc,JSON.stringify(item));prePriorityKey=prePrefix+item.doc;
-      prePending.set(item.doc,item);preError='';preNotify();void syncPreCatalog(true);
+      localStorage.setItem(prePrefix+item.doc,JSON.stringify({...item,dueAt:Date.now()+PRE_SEND_DELAY}));
+      prePending.set(item.doc,item);preError='';preNotify();preSchedulePending();
     }catch(e){preError='Entrada preservada, mas o pré-cadastro não foi salvo: '+e.message;preNotify();}
   };
-  window.addEventListener('storage',e=>{if(e.key===null||e.key?.startsWith(prePrefix)){preLoadPending();preNotify();}});
+  window.addEventListener('storage',e=>{if(e.key===null||e.key?.startsWith(prePrefix)){preLoadPending();preNotify();preSchedulePending();}});
   
   let rev=0, synced='', baseCloud=null, ready=false, busy=false, closing=false, blocked=false, pendingClose=null, remoteCandidate=null;
 
@@ -880,7 +901,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.7';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.8';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
