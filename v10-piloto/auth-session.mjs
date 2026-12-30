@@ -7,7 +7,7 @@ const DAY=86400000;
 // Limite de persistência dos navegadores modernos; renovado durante o uso.
 const SESSION_DAYS=400;
 export function authConfigured(env){
-  return typeof env.SIGEP_ACCESS_PASSWORD==='string'&&env.SIGEP_ACCESS_PASSWORD.length>=16&&env.SIGEP_ACCESS_PASSWORD.length<=256&&/^[a-f0-9]{64}$/.test(env.SIGEP_SESSION_SECRET||'')&&typeof env.SIGEP_LOGIN_LIMIT?.limit==='function';
+  return typeof env.SIGEP_ACCESS_PASSWORD==='string'&&env.SIGEP_ACCESS_PASSWORD.length>=16&&env.SIGEP_ACCESS_PASSWORD.length<=256&&/^[a-f0-9]{64}$/.test(env.SIGEP_SESSION_SECRET||'');
 }
 async function secretKey(env){
   // Alterar a senha ou a chave de sessão invalida todas as sessões antigas.
@@ -51,9 +51,6 @@ export async function renewalCookie(request,env,origin,now=Date.now()){
 export async function tryLogin(request,env,origin){
   if(!authConfigured(env))return {status:503};
   if(request.method!=='POST'||request.headers.get('Origin')!==origin||!/^application\/x-www-form-urlencoded(?:;|$)/i.test(request.headers.get('Content-Type')||''))return {status:403};
-  const ip=request.headers.get('CF-Connecting-IP')||'unknown';
-  // Limitação Cloudflare por ponto de presença; não é contador global.
-  if(!(await env.SIGEP_LOGIN_LIMIT.limit({key:'ip:'+ip})).success||!(await env.SIGEP_LOGIN_LIMIT.limit({key:'all'})).success)return {status:429};
   if(Number(request.headers.get('Content-Length')||0)>4096)return {status:413};
   const reader=request.body?.getReader();
   if(!reader)return {status:400};
