@@ -166,6 +166,19 @@ function clienteNuvemSIGEP_() {
   const PENDING = STORAGE_KEY + '-encerramento-v1';
   const KEY_RECENT_CACHE=STORAGE_KEY+'-chaves-recentes-v1';
   function clearRecentKeys(){try{localStorage.removeItem(KEY_RECENT_CACHE)}catch(_){}}
+  const SESSION_EXIT13=STORAGE_KEY+'-sessao-encerrada13';
+  let sessaoRevogada13=false;
+  function bloquearSessao13(notificar=true){
+    if(sessaoRevogada13)return;
+    sessaoRevogada13=true;
+    // Não apagar rascunhos, filas ou cópias de recuperação.
+    try{persist();}catch(_){}
+    clearRecentKeys();
+    if(notificar)try{localStorage.setItem(SESSION_EXIT13,JSON.stringify({em:Date.now(),id:newRecordId()}));}catch(_){}
+    document.documentElement.style.visibility='hidden';
+    window.location.replace('/entrar');
+  }
+  window.addEventListener('storage',e=>{if(e.key===SESSION_EXIT13&&e.newValue&&e.newValue!==e.oldValue)bloquearSessao13(false);});
   function loadRecentKeys(){
     try{
       const c=JSON.parse(localStorage.getItem(KEY_RECENT_CACHE)||'null');
@@ -200,12 +213,14 @@ function clienteNuvemSIGEP_() {
     return '';
   }
   const direct = async (method,...args) => {
+    if(sessaoRevogada13)throw Error('Sessão encerrada. Entre novamente.');
     const response = await fetch(SIGEP_GATEWAY + '/api/sigep', {
       method:'POST',headers:{'Content-Type':'application/json'},
       credentials:'same-origin',cache:'no-store',
       body:JSON.stringify({method,args}),signal:AbortSignal.timeout(65000)
     });
-    if(response.status===401){clearRecentKeys();window.location.replace('/entrar');throw Error('Sessão expirada. O rascunho local foi preservado.');}
+    if(response.status===401){bloquearSessao13();throw Error('Sessão expirada. O rascunho local foi preservado.');}
+    if(sessaoRevogada13)throw Error('Sessão encerrada. Entre novamente.');
     if(!response.ok){let detail='';try{detail=(await response.json()).error||'';}catch(_){}throw new Error(detail||('Gateway indisponível: HTTP '+response.status));}
     const reply = await response.json();
     if(reply.ok!==true || reply.mode!=='piloto')throw new Error(reply.error||'Resposta da nuvem não confirmada.');
@@ -550,7 +565,7 @@ function clienteNuvemSIGEP_() {
       await flushBeforeExit();
       const r=await fetch('/sair',{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
       if(!r.ok||new URL(r.url).pathname!=='/entrar')throw Error('Saída não confirmada.');
-      clearRecentKeys();window.location.replace('/entrar');
+      bloquearSessao13();
     }catch(e){
       alert('Não foi possível sair com confirmação do Drive. '+e.message+' Seus dados locais foram preservados.');
       exitSaving=false;exitButton.disabled=false;exitButton.textContent='Sair do sistema';
@@ -559,7 +574,18 @@ function clienteNuvemSIGEP_() {
   });
   document.querySelector('header').append(exitButton);
   // Revalida a sessão ao voltar à aba. Não confundir falta de rede com sessão inválida.
-  const checkSession=async()=>{if(exitSaving)return;try{const r=await fetch('/api/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401){clearRecentKeys();window.location.replace('/entrar');}}catch(_){}};
+  let checandoSessao13=false;
+  const checkSession=async()=>{
+    if(exitSaving||sessaoRevogada13||checandoSessao13||!navigator.onLine)return;
+    checandoSessao13=true;
+    try{
+      const r=await fetch('/api/session',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(15000)});
+      if(r.status===401)bloquearSessao13();
+      // Falha de rede ou do servidor não é prova de revogação.
+    }catch(_){}finally{checandoSessao13=false;}
+  };
+  setInterval(()=>{if(!document.hidden)void checkSession();},60000);
+  window.addEventListener('online',()=>void checkSession());
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkSession()});
   window.addEventListener('pageshow',()=>void checkSession());
   const panelCloud=document.createElement('section');
@@ -1462,7 +1488,7 @@ function clienteNuvemSIGEP_() {
     busy=true;lock(true);try{const latest=await rpc('lerNuvem');if(!latest.snapshot||latest.revision!==remoteCandidate.revision)throw Error('O estado remoto mudou; consulte novamente.');put(STORAGE_KEY+'-recuperacao-'+Date.now(),{snapshot:pack(),meta:get(META),pending:get(PENDING)});lastRaw=localStorage.getItem(STORAGE_KEY);apply(latest.snapshot);mark(latest.snapshot,latest.revision);rememberSync(null);localStorage.removeItem(PENDING);pendingClose=null;blocked=false;ready=true;remoteCandidate=null;$('cloudRestore').hidden=true;status('Versão da nuvem recuperada.','ok');}catch(e){status(e.message,'err');}finally{busy=false;lock(false);}
   };
   async function autoSync(){
-    if(exitSaving||keyBusy)return;
+    if(sessaoRevogada13||exitSaving||keyBusy)return;
     if(!closing){void syncPreCatalog();void refreshHistCatalog(true);}
     if(blocked||closing||busy||conflict)return;
     if(!ready)await boot();
