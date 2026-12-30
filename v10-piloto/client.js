@@ -200,7 +200,7 @@ function clienteNuvemSIGEP_() {
   // A fila de gravações fica separada do rascunho e só é descartada após confirmação.
   const prePrefix=STORAGE_KEY+'-pre-cadastro-';
   const preDBName=STORAGE_KEY+'-cache-catalogo';
-  let preCatalog={version:1,revision:-1,rows:[]},prePending=new Map(),preBusy=false,preAgain=false,preError='',preCacheWarning='';
+  let preCatalog={version:1,revision:-1,rows:[]},prePending=new Map(),preBusy=false,preAgain=false,preError='',preCacheWarning='',preRetryTimer=null,prePriorityKey='';
   function preNorm(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim().replace(/\s+/g,' ')}
   function preItem(p){
     if(!p||typeof p!=='object')return null;
@@ -282,12 +282,13 @@ function clienteNuvemSIGEP_() {
   async function syncPreCatalog(requestAgain=false){
     if(!navigator.onLine)return;
     if(preBusy){if(requestAgain)preAgain=true;return;}
-    preBusy=true;
+    preBusy=true;clearTimeout(preRetryTimer);preRetryTimer=null;
     try{
       await preInit;
       preLoadPending();
       const confirmed=[],errors=[];
-      for(const k of preKeys().slice(0,20)){
+      const keys=preKeys();if(prePriorityKey&&keys.includes(prePriorityKey)){keys.splice(keys.indexOf(prePriorityKey),1);keys.unshift(prePriorityKey);}
+      for(const k of keys.slice(0,20)){
         const raw=localStorage.getItem(k);if(!raw)continue;
         try{
           const item=preItem(JSON.parse(raw));if(!item||k!==prePrefix+item.doc)throw Error('Pré-cadastro local inválido.');
@@ -304,20 +305,69 @@ function clienteNuvemSIGEP_() {
       }catch(e){errors.push('Não foi possível atualizar o catálogo do Drive: '+e.message);}
       preError=errors.length?errors[0]:'';
     }catch(e){preError='Não foi possível sincronizar os pré-cadastros: '+e.message;}
-    finally{preBusy=false;preLoadPending();preNotify();if(preAgain){preAgain=false;void syncPreCatalog();}}
+    finally{preBusy=false;preLoadPending();preNotify();if(preAgain){preAgain=false;void syncPreCatalog();}else if(prePending.size&&navigator.onLine){clearTimeout(preRetryTimer);preRetryTimer=setTimeout(()=>{preRetryTimer=null;void syncPreCatalog()},30000);}}
   }
   preCadastroBuscarLocal=preLocalSearch;
-  preCadastroAtualizarStatus=preStatus;
+  preCadastroAtualizarStatus=()=>{preStatus();showEntrySync();};
   preCadastroRegistrar=p=>{
+    requestImmediateEntrySync();
     const item=preItem(p);if(!item)return;
     try{
-      localStorage.setItem(prePrefix+item.doc,JSON.stringify(item));
+      localStorage.setItem(prePrefix+item.doc,JSON.stringify(item));prePriorityKey=prePrefix+item.doc;
       prePending.set(item.doc,item);preError='';preNotify();void syncPreCatalog(true);
     }catch(e){preError='Entrada preservada, mas o pré-cadastro não foi salvo: '+e.message;preNotify();}
   };
   window.addEventListener('storage',e=>{if(e.key===null||e.key?.startsWith(prePrefix)){preLoadPending();preNotify();}});
   
   let rev=0, synced='', baseCloud=null, ready=false, busy=false, closing=false, blocked=false, pendingClose=null, remoteCandidate=null;
+
+  const entrySyncKey=STORAGE_KEY+'-entrada-nuvem-pendente';
+  let entryTicketMemory='',entryTimer=null,entrySyncRunning=false,entryMessage='';
+  function readEntryTicket(){
+    try{return localStorage.getItem(entrySyncKey)||entryTicketMemory;}catch(_){return entryTicketMemory;}
+  }
+  function showEntrySync(){
+    const el=$('entradaCloudStatus');if(el)el.textContent=readEntryTicket()?(entryMessage||'Entrada salva neste navegador; confirmação do Drive pendente.'):entryMessage;
+  }
+  function queueEntrySync(delay=0){
+    if(entryTimer!==null)clearTimeout(entryTimer);
+    entryTimer=setTimeout(()=>{entryTimer=null;void flushEntrySync()},delay);
+  }
+  function requestImmediateEntrySync(){
+    const ticket=newRecordId();
+    entryTicketMemory=ticket;
+    try{localStorage.setItem(entrySyncKey,ticket);}catch(_){}
+    entryMessage='Entrada salva no navegador. Enviando ao Drive…';showEntrySync();
+    // Start immediately, without waiting for the periodic ten-minute poll.
+    if(!entrySyncRunning)void flushEntrySync();
+  }
+  async function flushEntrySync(){
+    const ticket=readEntryTicket();if(!ticket||entrySyncRunning)return;
+    if(!navigator.onLine){entryMessage='Entrada salva no navegador. Aguardando conexão para enviar ao Drive.';showEntrySync();return;}
+    if(blocked||conflict||storageProblem){entryMessage='Envio da entrada pendente. Confira o aviso de recuperação ou armazenamento.';showEntrySync();return;}
+    if(busy||closing||pendingClose){queueEntrySync(800);return;}
+    entrySyncRunning=true;let retry=0;
+    try{
+      if(!ready)await boot();
+      if(ready&&!blocked&&!conflict&&!pendingClose&&!closing&&!busy){
+        await sync();
+        if(ready&&!blocked&&!conflict&&baseCloud&&sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud))){
+          // Do not remove a more recent registration's ticket.
+          if(readEntryTicket()===ticket){
+            try{if(localStorage.getItem(entrySyncKey)===ticket)localStorage.removeItem(entrySyncKey);}catch(_){}
+            if(entryTicketMemory===ticket)entryTicketMemory='';
+          }
+          entryMessage=readEntryTicket()?'Nova entrada aguardando confirmação do Drive.':'Entrada confirmada no Drive.';
+          if(readEntryTicket())retry=0;
+        }else{entryMessage='Entrada preservada no navegador. Confirmação do Drive pendente.';retry=30000;}
+      }else{entryMessage='Entrada preservada no navegador. Confirmação do Drive pendente.';retry=30000;}
+    }catch(e){entryMessage='Entrada preservada no navegador. Nova tentativa de envio pendente.';retry=30000;}
+    finally{
+      entrySyncRunning=false;showEntrySync();
+      if(readEntryTicket()&&navigator.onLine&&!blocked&&!conflict&&!storageProblem)queueEntrySync(readEntryTicket()!==ticket?0:retry||300);
+    }
+  }
+
   const cloudIndicator=document.createElement('small');
   cloudIndicator.id='cloudIndicator';cloudIndicator.setAttribute('role','status');cloudIndicator.setAttribute('aria-live','polite');
   cloudIndicator.style.cssText='justify-self:end;text-align:right;font-size:13px;color:#c5d7e6';
@@ -856,6 +906,7 @@ function clienteNuvemSIGEP_() {
   };
   async function autoSync(){
     if(!closing){void syncPreCatalog();void refreshHistCatalog(true);}
+    if(readEntryTicket()){void flushEntrySync();return;}
     if(blocked||closing||busy||conflict)return;
     if(!ready)await boot();
     if(!ready||blocked||closing||busy||conflict)return;
@@ -864,7 +915,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.3 · Ambiente de demonstração';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.4 · Ambiente de demonstração';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
