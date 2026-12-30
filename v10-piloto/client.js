@@ -733,7 +733,7 @@ function clienteNuvemSIGEP_() {
     if(!pendingClose){
       try{
         const fresh=await keyRefresh();
-        if(fresh.serviceId!==localServiceId||s.chavesConferencia?.revision!==fresh.revision)return warn('Confira as chaves na aba Checkout antes de encerrar.');
+        if(fresh.serviceId!==localServiceId)return warn('O serviço foi atualizado em outra sessão. Sincronize antes de encerrar.');
         s.chavesResumo=copy(fresh.resumo);s.chavesRevision=fresh.revision;
         if(!save())return warn('Não foi possível salvar o resumo das chaves.');
         const confirmed=await sync();
@@ -762,7 +762,7 @@ function clienteNuvemSIGEP_() {
       apply(remote.snapshot,'Histórico');mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;
       try{await preencherNumero13();}catch(e){status('Próximo número ainda não confirmado: '+e.message,'err');}
       status('Serviço encerrado e arquivado no Drive do BPM.','ok');$('feedback').textContent='Serviço arquivado. Gerando a Parte Diária em PDF.';
-    }catch(e){if(String(e.message).includes('CHAVES_ATUALIZADAS13')){localStorage.removeItem(PENDING);pendingClose=null;status('Chaves atualizadas por outra sessão. Refaça a conferência no Checkout.','err');if(!quiet)alert('Chaves atualizadas por outra sessão. Refaça a conferência no Checkout.');return;}ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
+    }catch(e){if(String(e.message).includes('CHAVES_ATUALIZADAS13')){localStorage.removeItem(PENDING);pendingClose=null;status('Chaves atualizadas por outra sessão. Tente encerrar novamente para atualizar o resumo.','err');if(!quiet)alert('Chaves atualizadas por outra sessão. Tente encerrar novamente para atualizar o resumo.');return;}ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
     finally{closing=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}else retomarEntrega13();}
   }
 
@@ -1231,7 +1231,7 @@ function clienteNuvemSIGEP_() {
       await keyRefresh();keyError='';return true;
     }catch(e){keyError=String(e.message||e);return false;}
     finally{
-      keyBusy=false;keyDraw();keyCheckoutDraw();
+      keyBusy=false;keyDraw();
       if(!exitSaving&&!closing){
         // Uma tentativa rejeitada não é repetida a cada segundo.
         if(keyError){clearTimeout(keyTimer);keyTimer=setTimeout(()=>void keyFlush(false),30000);}
@@ -1471,38 +1471,6 @@ function clienteNuvemSIGEP_() {
     if(id==='chaves13Busca'||id==='chaves13HistBusca'){const next=$(id);next?.focus();if(Number.isInteger(start))next?.setSelectionRange(start,start);}
   }
 
-  function keyCheckoutDraw(){
-    const host=$('conferencia');if(tab!=='Checkout'||!host)return;
-    $('chaves13Checkout')?.remove();
-    const section=document.createElement('section');section.className='panel';section.id='chaves13Checkout';
-    section.append(keyText('h3','Conferência física das chaves de viaturas'));
-    const resumo=keyData?.serviceId===localServiceId?keyData.resumo:null;
-    if(resumo){
-      section.append(keyText('p','Total de chaves em controle: '+(resumo.disponiveis+resumo.pendentes.length+resumo.alteracoes.length)+' · Na Permanência: '+resumo.disponiveis+' · Retiradas: '+resumo.pendentes.length));
-      const conf=s.chavesConferencia;
-      section.append(keyText('p',conf?.revision===keyData.revision?'Conferência registrada: '+(conf.condicao||(conf.obs?'Com alterações':'Sem alterações'))+'. '+(conf.obs||''):'Conferência ainda não confirmada para a situação atual das chaves.'));
-      for(const p of resumo.pendentes)section.append(keyText('p','Retirada: '+p.veiculo.placa+' — '+keyResponsavel(p)+' — '+keyStamp(p.retirada.em)));
-      for(const a of resumo.alteracoes)section.append(keyText('p','A conferir: '+a.placa+' — '+a.condicao+' '+(a.obs||'')));
-      section.append(keyButton('Registrar conferência física',()=>keyDialog('Conferência física das chaves',form=>{
-        form.append(keyText('p','Confira fisicamente as chaves presentes na Permanência e identifique as chaves retiradas.'));
-        const condicao=keyField(form,'Conferência física',conf?.obs?'Com alterações':'Sem alterações',['Sem alterações','Com alterações']);
-        const obs=keyField(form,'Descreva as alterações encontradas',conf?.obs||'');
-        const mostrar=()=>{obs.parentElement.hidden=condicao.value!=='Com alterações';};condicao.onchange=mostrar;mostrar();
-        const revision=keyData.revision,serviceId=localServiceId;
-        return async()=>{
-          if(condicao.value==='Com alterações'&&!obs.value.trim())throw Error('Descreva as alterações encontradas.');
-          const fresh=await keyRefresh();
-          if(fresh.serviceId!==serviceId||fresh.revision!==revision){keyCheckoutDraw();throw Error('As chaves foram atualizadas. Abra a conferência novamente.');}
-          if(resumo.alteracoes.length&&condicao.value==='Sem alterações')throw Error('Confirme os cadastros ainda não conferidos ou descreva as alterações.');
-          s.chavesConferencia={revision,quantidade:resumo.disponiveis,esperadas:resumo.disponiveis,condicao:condicao.value,obs:condicao.value==='Com alterações'?obs.value.trim():'',em:new Date().toISOString(),por:militaryIdentity(s.respGrad,s.resp,s.respMat)};
-          if(!save())throw Error('Conferência ainda não confirmada no navegador.');
-          keyCheckoutDraw();
-        };
-      }),false));
-    }else section.append(keyText('p','Consulte o catálogo antes de conferir.'));
-    section.append(keyButton('Atualizar situação das chaves',async()=>{await keyRefresh();keyCheckoutDraw();}));
-    host.after(section);
-  }
   function keyReportRows(state){
     const r=state.chavesResumo;if(!r)return [];
     const out=[['Controle de chaves de viaturas','Retiradas no turno: '+r.retiradas.length+'; devoluções: '+r.devolucoes.length+'; atualmente retiradas: '+r.pendentes.length+'; na Permanência: '+r.disponiveis+'.']];
@@ -1520,8 +1488,8 @@ function clienteNuvemSIGEP_() {
   function keyRefreshVisible(){
     if(!sessaoRevogada13&&!document.hidden&&!keyBusy&&!exitSaving&&!closing&&navigator.onLine&&(!keyData||Date.now()-keyRefreshedAt>=60000))void keyFlush(false);
   }
-  window.addEventListener('offline',()=>{keyDraw();keyCheckoutDraw();});
-  render=function(){keyOriginalRender();if(tab==='Chaves de viaturas')keyDraw();if(tab==='Checkout')keyCheckoutDraw();keyRefreshVisible();};
+  window.addEventListener('offline',()=>{keyDraw();});
+  render=function(){keyOriginalRender();if(tab==='Chaves de viaturas')keyDraw();keyRefreshVisible();};
   setInterval(keyRefreshVisible,60000);
   document.addEventListener('visibilitychange',keyRefreshVisible);
   window.addEventListener('storage',e=>{if(e.key?.startsWith(keyQueuePrefix)){keyDraw();keySchedule();}else if(e.key===KEY_FLEET_CACHE){keyFleet=keyLoadFleet();if(!keyData)keyDraw();}});
