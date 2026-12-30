@@ -1410,6 +1410,7 @@ function clienteNuvemSIGEP_() {
   const keyHistoryCache=new Map();
   let keyRecent=loadRecentKeys(),keyFleet=keyLoadFleet(),keySelectedId='',keyHistoryOpen=false;
   let keyCached=keyLoadPanel13();
+  let keyRodasFiltro13='';const keyExpanded13=new Set();
   const KEY_SEND_DELAY13=60000;
   function keyStoreRecent(rows){
     // Cópia reduzida para exibição. Não contém matrícula nem estado autoritativo.
@@ -1424,7 +1425,7 @@ function clienteNuvemSIGEP_() {
     const campos=['id','placa','modelo','secao','unidade','vinculo'];
     const clean=rows.map(v=>{
       if(!v||!campos.every(k=>typeof v[k]==='string'&&v[k].length<=250)||!v.id||!v.placa||!['bpm','outra'].includes(v.vinculo)||typeof v.ativo!=='boolean')throw Error('Identificação de viatura inválida.');
-      return {...Object.fromEntries(campos.map(k=>[k,v[k]])),ativo:v.ativo};
+      return {...Object.fromEntries(campos.map(k=>[k,v[k]])),rodas:['2','4'].includes(String(v.rodas))?String(v.rodas):'',ativo:v.ativo};
     });
     if(new Set(clean.map(v=>v.id)).size!==clean.length)throw Error('Catálogo de viaturas duplicado.');
     return clean;
@@ -1613,6 +1614,7 @@ function clienteNuvemSIGEP_() {
       const v=old||{};
       const placa=keyField(form,'Placa',v.placa||''),modelo=keyField(form,'Modelo',v.modelo||'');
       placa.maxLength=20;modelo.maxLength=100;
+      const rodas=keyField(form,'Categoria',v.rodas==='2'?'2 rodas':v.rodas==='4'?'4 rodas':'Selecione',['Selecione','4 rodas','2 rodas']);
       const extras=document.createElement('details');extras.className='field wide';extras.append(keyText('summary','Informações complementares (opcional)'));form.append(extras);
       const vinc=keyField(extras,'Vinculação',v.vinculo==='outra'?'Outra unidade':'5º BPM',['5º BPM','Outra unidade']);
       const uni=keyField(extras,'Qual unidade? (obrigatório se externa)',v.unidade==='5º BPM'?'':v.unidade||'');
@@ -1624,22 +1626,24 @@ function clienteNuvemSIGEP_() {
       return async()=>{
         const externa=vinc.value==='Outra unidade';
         if(!placa.value.trim()||!modelo.value.trim()||externa&&!uni.value.trim())throw Error('Informe placa, modelo e, se externa, a unidade.');
-        const viatura={id:v.id||newRecordId(),prefixo:v.prefixo||'',placa:keyPlateNorm(placa.value),modelo:modelo.value.trim(),secao:secao.value.trim(),vinculo:externa?'outra':'bpm',unidade:externa?uni.value.trim():'5º BPM',motivo:motivo.value.trim(),guarda:guarda.value.trim()||'Permanência',obs:obs.value.trim()};
+        if(!['4 rodas','2 rodas'].includes(rodas.value))throw Error('Selecione a categoria da viatura.');
+        const viatura={id:v.id||newRecordId(),prefixo:v.prefixo||'',placa:keyPlateNorm(placa.value),modelo:modelo.value.trim(),rodas:rodas.value.charAt(0),secao:secao.value.trim(),vinculo:externa?'outra':'bpm',unidade:externa?uni.value.trim():'5º BPM',motivo:motivo.value.trim(),guarda:guarda.value.trim()||'Permanência',obs:obs.value.trim()};
         if(!/^[A-Z0-9]{3,12}$/.test(viatura.placa))throw Error('Confira a placa.');
         const pendentes=keyQueue().filter(r=>['cadastrar','editar'].includes(r.op.tipo));
         if(pendentes.some(r=>r.op.viatura.id===viatura.id))throw Error('Aguarde a confirmação do cadastro anterior.');
         const all=keyFleetCombine(keyData?.viaturas||keyFleet?.rows||[],pendentes.map(r=>r.op.viatura));
         if(all.some(x=>x.id!==viatura.id&&keyPlateNorm(x.placa)===viatura.placa))throw Error('Placa já cadastrada.');
         await keyEnqueue(old?'editar':'cadastrar',{viatura},60000);
-        keySelectedId=viatura.id;keySearch=viatura.placa;keyDraw();
+        keySelectedId=viatura.id;keySearch=viatura.placa;keyRodasFiltro13='';keyExpanded13.add(viatura.id);keyDraw();
       };
     });
   }
+  function keyCategoria13(v){return ['4','2'].includes(String(v.rodas))?String(v.rodas):'';}
   function keyCurrentMatch(v,p,q,known=true){
     const n=keyNorm(q);if(!n)return true;
     const loc=known?(p?[keyResponsavel(p),p.retirada.setor||'','Retirada'].join(' '):v.ativo&&v.condicao==='Disponível'?'Permanência':'Localização não informada'):'';
-    const hay=keyNorm([v.placa,v.modelo,loc].join(' '));
-    return n.split(/\s+/).every(t=>hay.includes(t)||keyPlateNorm(t)&&keyPlateNorm(v.placa).includes(keyPlateNorm(t)));
+    const hay=keyNorm([v.placa,v.modelo,loc].join(' ')),compact=hay.replace(/[^A-Z0-9]/g,'');
+    return n.split(/\s+/).every(t=>hay.includes(t)||Boolean(t.replace(/[^A-Z0-9]/g,''))&&compact.includes(t.replace(/[^A-Z0-9]/g,'')));
   }
   const keySugKey=STORAGE_KEY+'-chaves-nome-setor-v1';
   function keySugRows(){
@@ -1726,7 +1730,7 @@ function clienteNuvemSIGEP_() {
       for(const row of queue){pending.append(keyText('p',row.op.tipo+' — '+(row.op.viatura?.placa||row.op.viaturaId||row.op.protocoloId||'')+' · '+(row.due>Date.now()?'envio agendado':'aguardando confirmação')));}
       host.append(pending);
     }
-    const search=keyField(host,'Onde está a chave? Pesquise nome, setor, placa ou modelo',keySearch);search.id='chaves13Busca';search.maxLength=120;search.placeholder='Nome, setor, placa ou modelo';search.oninput=()=>{keySearch=search.value;keySelectedId='';keyDraw();};
+    const search=keyField(host,'Pesquisa rápida de viaturas',keySearch);search.id='chaves13Busca';search.maxLength=120;search.placeholder='Digite placa, modelo, nome ou setor';search.oninput=()=>{keySearch=search.value;keySelectedId='';keyRodasFiltro13='';keyDraw();};
     const view=keyView13(queue),confirmed=view?.viaturas||keyFleet?.rows||[],open=view?.abertos||[];
     const waiting=queue.filter(r=>['cadastrar','editar'].includes(r.op.tipo)).map(r=>({...r.op.viatura,ativo:confirmed.find(v=>v.id===r.op.viatura.id)?.ativo??true,condicao:'Cadastro local — aguardando Drive'}));
     const all=keyFleetCombine(confirmed,waiting);
@@ -1734,20 +1738,29 @@ function clienteNuvemSIGEP_() {
     const aviso=document.createElement('small');aviso.setAttribute('role','status');aviso.setAttribute('aria-live','polite');search.parentElement.append(aviso);
     const sel=keySelectedId&&all.find(v=>v.id===keySelectedId);
     if(sel){const local=waiting.some(v=>v.id===sel.id);if(local&&keyError)sigepCadastroAviso13(aviso,'erro','Salvo no navegador; Drive não confirmado. '+keyError);else if(local)sigepCadastroAviso13(aviso,'ok','salvo neste navegador; envio ao Drive pendente.');else if(keyData)sigepCadastroAviso13(aviso,'ok','confirmado no Drive.');else sigepCadastroAviso13(aviso,'info','Cadastro no cache; confirmação do Drive pendente.');}else sigepCadastroAviso13(aviso);
-    if(keySelectedId||keySearch.trim())host.append(keyButton('Mostrar todas as viaturas',()=>{keySelectedId='';keySearch='';keyDraw();}));
-    const matches=all.filter(v=>keySelectedId?v.id===keySelectedId:keyCurrentMatch(v,open.find(p=>p.viaturaId===v.id),keySearch,!!view));
+    const filtros=document.createElement('div');filtros.className='actions';filtros.setAttribute('aria-label','Filtrar categoria');
+    for(const [valor,rotulo] of [['','Todas'],['4','4 rodas'],['2','2 rodas']]){const bt=keyButton(rotulo,()=>{keyRodasFiltro13=valor;keySelectedId='';keyDraw();},keyRodasFiltro13!==valor);bt.setAttribute('aria-pressed',String(keyRodasFiltro13===valor));filtros.append(bt);}host.append(filtros);
+    if(keySelectedId||keySearch.trim())host.append(keyButton('Limpar pesquisa',()=>{keySelectedId='';keySearch='';keyRodasFiltro13='';keyDraw();}));
+    const matches=all.filter(v=>(!keyRodasFiltro13||keyCategoria13(v)===keyRodasFiltro13)&&(keySelectedId?v.id===keySelectedId:keyCurrentMatch(v,open.find(p=>p.viaturaId===v.id),keySearch,!!view))).sort((a,b)=>String(a.placa).localeCompare(String(b.placa),'pt-BR'));
     const resumo=view?.resumo;
     if(resumo)host.append(keyText('p','Na Permanência: '+resumo.disponiveis+' · Retiradas: '+resumo.pendentes.length+' · Localização não informada: '+resumo.alteracoes.length));
     if(keySearch.trim())host.append(keyText('p',matches.length+' chave(s) localizada(s).'));
     if(keyData&&(!navigator.onLine||keyError))host.append(keyText('p','Última consulta: '+keyStamp(keyRefreshedAt)+'. A localização pode ter mudado.'));
-    for(const group of ['bpm','outra']){
-      host.append(keyText('h3',group==='bpm'?'Viaturas do 5º BPM':'Viaturas de outras unidades'));
-      const rows=matches.filter(v=>v.vinculo===group);
-      if(!rows.length)host.append(keyText('p','Nenhum cadastro encontrado.'));
+    for(const [group,titulo] of [['4','Viaturas de 4 rodas'],['2','Viaturas de 2 rodas'],['','Categoria a informar']]){
+      if(keyRodasFiltro13&&keyRodasFiltro13!==group)continue;
+      const rows=matches.filter(v=>keyCategoria13(v)===group);
+      if(!rows.length&&group==='')continue;
+      const section=document.createElement('section');section.className='panel';section.style.cssText='padding:12px;margin-bottom:12px';
+      section.append(keyText('h3',titulo+' ('+rows.length+')'));host.append(section);
+      if(!rows.length)section.append(keyText('p','Nenhum cadastro encontrado.'));
       for(const v of rows){
-        const box=document.createElement('section');box.className='panel';
+        const box=document.createElement('details');box.style.cssText='border-top:1px solid #dce5eb;padding:9px 4px;margin:0';box.open=keyExpanded13.has(v.id)||Boolean(keySearch.trim()&&matches.length===1)||keySelectedId===v.id;
+        box.ontoggle=()=>{if(box.open)keyExpanded13.add(v.id);else keyExpanded13.delete(v.id);};
         const p=open.find(x=>x.viaturaId===v.id),local=waiting.some(x=>x.id===v.id),cachedOnly=!local&&!keyData,pendente=view?.pending.has(v.id);
-        box.append(keyText('strong',v.placa),keyText('p',[v.modelo,v.secao,v.unidade].filter(Boolean).join(' · ')),keyText('p',local?'Cadastro local — aguardando Drive':cachedOnly&&!view?'Cadastro em cache — situação da chave não confirmada':!v.ativo?'Inativa':p?'Retirada — '+keyResponsavel(p):v.condicao==='Disponível'?'Na Permanência':'Localização não informada'));
+        const situacao=local?'Cadastro local — aguardando Drive':cachedOnly&&!view?'Situação não confirmada':!v.ativo?'Inativa':p?'Retirada — '+keyResponsavel(p):v.condicao==='Disponível'?'Na Permanência':'Localização não informada';
+        const summary=keyText('summary','');summary.style.cssText='cursor:pointer;line-height:1.5;overflow-wrap:anywhere';
+        const placa=keyText('strong',v.placa.replace(/^([A-Z]{3})([0-9][A-Z0-9][0-9]{2})$/,'$1-$2'));summary.append(placa,document.createTextNode(' · '+v.modelo+' — '+situacao));
+        box.append(summary);
         if(p)box.append(keyText('p',keyLocalizacao(p)),keyText('small',(p.retirada.localizacaoInicial?'Localização informada em: ':'Retirada em: ')+keyStamp(p.retirada.em)));
         if(pendente)box.append(keyText('small','✓ Salvo neste navegador — aguardando confirmação no Drive.'));else if(cachedOnly&&view)box.append(keyText('small','Última situação em cache — aguarde atualização.'));
         const b=document.createElement('div');b.className='actions';
@@ -1766,7 +1779,7 @@ function clienteNuvemSIGEP_() {
           if(!p)extras.append(keyButton('Excluir sem histórico',async()=>{if(confirm('Excluir somente se não houver protocolo associado?'))await keyEnqueue('excluir',{viaturaId:v.id});}));
           box.append(b);if(!pendente)box.append(extras);
         }else box.append(b);
-        host.append(box);
+        section.append(box);
       }
     }
     const hist=document.createElement('details');hist.open=keyHistoryOpen;hist.ontoggle=()=>{keyHistoryOpen=hist.open;};hist.append(keyText('summary','Histórico de movimentações de chaves'));host.append(hist);
