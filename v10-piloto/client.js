@@ -227,7 +227,7 @@ function clienteNuvemSIGEP_() {
   // A sincronização periódica e a reconexão respeitam o mesmo horário.
   function preSchedulePending(retryOverdue=false){
     if(preRetryTimer!==null){clearTimeout(preRetryTimer);preRetryTimer=null;}
-    if(preBusy||!navigator.onLine)return;
+    if(preBusy||exitSaving||!navigator.onLine)return;
     try{
       const now=Date.now(),items=preKeys().map(preQueueRead).filter(Boolean);
       if(!items.length)return;
@@ -329,17 +329,17 @@ function clienteNuvemSIGEP_() {
     }
     preNotify();
   }
-  async function syncPreCatalog(){
-    if(!navigator.onLine||preBusy)return;
+  async function syncPreCatalog(force=false){
+    if(!navigator.onLine||preBusy||exitSaving&&!force)return;
     preBusy=true;clearTimeout(preRetryTimer);preRetryTimer=null;
     try{
       await preInit;
       preLoadPending();
       const confirmed=[],errors=[];
-      const due=preKeys().map(preQueueRead).filter(x=>x&&x.dueAt<=Date.now()).sort((a,b)=>a.dueAt-b.dueAt);
+      const due=preKeys().map(preQueueRead).filter(x=>x&&(force||x.dueAt<=Date.now())).sort((a,b)=>a.dueAt-b.dueAt);
       for(const queued of due.slice(0,20)){
         // Uma edição em outra aba pode ter alterado o prazo desde a leitura inicial.
-        const current=preQueueRead(queued.k);if(!current||current.dueAt>Date.now())continue;
+        const current=preQueueRead(queued.k);if(!current||!force&&current.dueAt>Date.now())continue;
         const {k,raw,item}=current;
         try{
           const data=await rpc('salvarPreCadastro',item);if(data?.saved!==true)throw Error('Pré-cadastro não confirmado.');
@@ -350,7 +350,7 @@ function clienteNuvemSIGEP_() {
         await preRefresh();
         // A confirmação do Drive e a presença no catálogo permitem limpar a fila.
         for(const {k,raw,item} of confirmed){
-          if(preCatalog.rows.some(p=>p.doc===item.doc&&preNorm(p.nome)===preNorm(item.nome))&&localStorage.getItem(k)===raw)localStorage.removeItem(k);
+          if(preCatalog.rows.some(p=>p.doc===item.doc&&preNorm(p.nome)===preNorm(item.nome)&&p.cat===item.cat&&p.grad===item.grad)&&localStorage.getItem(k)===raw)localStorage.removeItem(k);
         }
       }catch(e){errors.push('Não foi possível atualizar o catálogo do Drive: '+e.message);}
       preError=errors.length?errors[0]:'';
@@ -379,26 +379,64 @@ function clienteNuvemSIGEP_() {
   };
   window.addEventListener('storage',e=>{if(e.key===null||e.key?.startsWith(prePrefix)){preLoadPending();preNotify();preSchedulePending();}});
   
-  let rev=0, synced='', baseCloud=null, ready=false, busy=false, closing=false, blocked=false, pendingClose=null, remoteCandidate=null;
+  let rev=0, synced='', baseCloud=null, ready=false, busy=false, closing=false, blocked=false, pendingClose=null, remoteCandidate=null, exitSaving=false;
 
   const cloudIndicator=document.createElement('small');
   cloudIndicator.id='cloudIndicator';cloudIndicator.setAttribute('role','status');cloudIndicator.setAttribute('aria-live','polite');
   cloudIndicator.style.cssText='justify-self:end;text-align:right;font-size:13px;color:#c5d7e6';
   document.querySelector('header').append(cloudIndicator);
   const exitButton=document.createElement('button');exitButton.type='button';exitButton.className='secondary';exitButton.textContent='Sair do sistema';
+  // Sair é diferente de encerrar o serviço: persistir o rascunho atual, sem fechar o turno.
+  async function flushBeforeExit(){
+    if(!navigator.onLine)throw Error('Sem internet. Reconecte para salvar no Drive antes de sair.');
+    if(!persist())throw Error('Falha ao salvar o rascunho neste navegador.');
+    // Aguarda operações que já estavam em andamento, sem iniciar um encerramento de turno.
+    const deadline=Date.now()+90000;
+    while(busy||closing||preBusy){
+      if(Date.now()>=deadline)throw Error('Ainda há salvamento em andamento. Tente sair novamente.');
+      await new Promise(resolve=>setTimeout(resolve,250));
+    }
+    if(conflict||blocked||pendingClose||get(PENDING))throw Error('Há conflito ou encerramento pendente. Regularize antes de sair.');
+    if(!ready)await boot();
+    if(!ready||blocked||conflict||pendingClose)throw Error('Não foi possível confirmar a conexão com o Drive.');
+    lock(true);
+    // Uma resposta pode confirmar uma operação anterior; reenviar alterações que surgiram depois.
+    for(let i=0;i<3;i++){
+      const confirmed=await sync();
+      if(confirmed===false||!ready||blocked||conflict)throw Error('Salvamento do serviço não confirmado. Confira as informações.');
+      if(!pendingSync&&baseCloud&&sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud)))break;
+      if(i===2)throw Error('Ainda existem alterações do serviço aguardando salvamento.');
+    }
+    // Ignora o prazo normal de um minuto no logout e esvazia a fila por lotes.
+    await preInit;
+    for(let i=0;i<250;i++){
+      preLoadPending();
+      const before=preKeys().length;
+      if(!before)break;
+      await syncPreCatalog(true);
+      const after=preKeys().length;
+      if(preError||after>=before)throw Error('Há cadastros ainda não confirmados no Drive. '+(preError||'Tente novamente.'));
+    }
+    if(preKeys().length||!navigator.onLine||!persist()||!ready||blocked||conflict||pendingClose||pendingSync||!baseCloud||!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud)))throw Error('Ainda existem dados pendentes. O acesso foi mantido.');
+  }
   exitButton.addEventListener('click',async()=>{
-    if(!confirm('Sair do SIGEP? O rascunho local será preservado neste navegador.'))return;
-    captureDraft();if(!persist()){alert('Não foi possível preservar o rascunho local. Confira o salvamento antes de sair.');return;}
-    exitButton.disabled=true;
+    if(exitSaving||!confirm('Salvar todas as alterações no Drive e sair do SIGEP? O serviço continuará em andamento.'))return;
+    exitSaving=true;exitButton.disabled=true;exitButton.textContent='Salvando no Drive…';
+    clearTimeout(preRetryTimer);preRetryTimer=null;
     try{
-      const r=await fetch('/sair',{method:'POST',credentials:'same-origin',cache:'no-store'});
+      await flushBeforeExit();
+      const r=await fetch('/sair',{method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)});
       if(!r.ok||new URL(r.url).pathname!=='/entrar')throw Error('Saída não confirmada.');
       window.location.replace('/entrar');
-    }catch(_){alert('Não foi possível encerrar a sessão. Confira a conexão e tente novamente.');exitButton.disabled=false;}
+    }catch(e){
+      alert('Não foi possível sair com confirmação do Drive. '+e.message+' Seus dados locais foram preservados.');
+      exitSaving=false;exitButton.disabled=false;exitButton.textContent='Sair do sistema';
+      lock(Boolean(pendingClose));preSchedulePending();
+    }
   });
   document.querySelector('header').append(exitButton);
   // Revalida a sessão ao voltar à aba. Não confundir falta de rede com sessão inválida.
-  const checkSession=async()=>{try{const r=await fetch('/api/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401)window.location.replace('/entrar');}catch(_){}};
+  const checkSession=async()=>{if(exitSaving)return;try{const r=await fetch('/api/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401)window.location.replace('/entrar');}catch(_){}};
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkSession()});
   window.addEventListener('pageshow',()=>void checkSession());
   const panelCloud=document.createElement('section');
@@ -529,6 +567,8 @@ function clienteNuvemSIGEP_() {
       // O catálogo será atualizado em segundo plano; não bloquear o salvamento do turno.
       const pending=!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud));
       status(pending?'Novas alterações aguardando sincronização.':'Sincronizado com o Drive do BPM.',pending?'wait':'ok');
+      if(exitSaving&&(m.conflicts.length||remote.conflicts>0)){status('Conflito de alterações preservado. Confira os registros antes de sair.','err');return false;}
+      return true;
     }catch(e){ready=false;status('Não sincronizado: '+e.message+' — dados mantidos localmente.','err');}
     finally{busy=false;}
   }
@@ -934,6 +974,7 @@ function clienteNuvemSIGEP_() {
     busy=true;lock(true);try{const latest=await rpc('lerNuvem');if(!latest.snapshot||latest.revision!==remoteCandidate.revision)throw Error('O estado remoto mudou; consulte novamente.');put(STORAGE_KEY+'-recuperacao-'+Date.now(),{snapshot:pack(),meta:get(META),pending:get(PENDING)});lastRaw=localStorage.getItem(STORAGE_KEY);apply(latest.snapshot);mark(latest.snapshot,latest.revision);rememberSync(null);localStorage.removeItem(PENDING);pendingClose=null;blocked=false;ready=true;remoteCandidate=null;$('cloudRestore').hidden=true;status('Versão da nuvem recuperada.','ok');}catch(e){status(e.message,'err');}finally{busy=false;lock(false);}
   };
   async function autoSync(){
+    if(exitSaving)return;
     if(!closing){void syncPreCatalog();void refreshHistCatalog(true);}
     if(blocked||closing||busy||conflict)return;
     if(!ready)await boot();
@@ -943,7 +984,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 13.0.0 — homologação';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 13.0.1 — homologação';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
