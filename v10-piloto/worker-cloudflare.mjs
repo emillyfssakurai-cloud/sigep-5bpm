@@ -6,6 +6,23 @@ const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,"0")).join
 const headers = {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","X-Robots-Tag":"noindex, nofollow"};
 const reply = (body,status=200,type="text/plain; charset=utf-8") => new Response(body,{status,headers:{...headers,"Content-Type":type}});
 const json = (x,status=200) => reply(JSON.stringify(x),status,"application/json; charset=utf-8");
+// Aplicar o limite de bytes também quando Content-Length estiver ausente.
+export async function lerCorpoLimitado(request,limit){
+  const size=Number(request.headers.get('Content-Length')||0);
+  if(!Number.isFinite(size)||size<0||size>limit)return null;
+  const reader=request.body?.getReader();if(!reader)return '';
+  const decoder=new TextDecoder('utf-8',{fatal:true});
+  let total=0,parts=[];
+  try{
+    for(;;){
+      const {done,value}=await reader.read();if(done)break;
+      total+=value.byteLength;
+      if(total>limit){try{await reader.cancel();}catch(_){}return null;}
+      parts.push(decoder.decode(value,{stream:true}));
+    }
+    parts.push(decoder.decode());return parts.join('');
+  }finally{reader.releaseLock();}
+}
 export function validBody(x){
   const counts={cartilha13:0,pdf13:2,envioStatus13:2,anexarAssinado13:4,simularEnvio13:2,baixarAssinado13:2,chaves13PreFrota:0,chaves13Consultar:0,chaves13Operar:1,chaves13Historico:1,sugerirNumero13:2,lerNuvem:0,mesclarNuvem:3,salvarNuvem:2,encerrarNuvem:5,listarRecentes:0,listarMeses:0,buscarHistorico:3,lerHistorico:2,listarLixeira:1,gerirHistorico:8,buscarPreCadastro:1,salvarPreCadastro:1,listarPreCadastros:1,catalogoHistorico:1};
   return !!x && typeof x==="object" && Object.hasOwn(counts,x.method) && Array.isArray(x.args) && x.args.length===counts[x.method];
@@ -88,10 +105,8 @@ export default {
     if(url.pathname!=="/api/sigep")return reply("Não encontrado.",404);
     if(request.method!=="POST"||request.headers.get("Origin")!==ORIGIN||!/^application\/json(?:;|$)/i.test(request.headers.get("Content-Type")||""))return json({ok:false,error:"Requisição não permitida."},403);
     try{
-      const length=Number(request.headers.get("Content-Length")||0);
-      if(length>30000000)return json({ok:false,error:"Dados grandes demais."},413);
-      const raw=await request.text();
-      if(raw.length>20000000)return json({ok:false,error:"Dados grandes demais."},413);
+      const raw=await lerCorpoLimitado(request,20000000);
+      if(raw===null)return json({ok:false,error:"Dados grandes demais."},413);
       const body=JSON.parse(raw);
       if(!validBody(body))return json({ok:false,error:"Operação inválida."},400);
       const data=await google(env,body);
