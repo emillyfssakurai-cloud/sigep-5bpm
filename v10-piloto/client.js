@@ -202,6 +202,44 @@ function clienteNuvemSIGEP_() {
     return reply.result;
   };
   const rpc = direct;
+
+  // PDF em bytes, sem tornar arquivos do Drive públicos.
+  function blobPdf13(data){
+    if(!data||typeof data.base64!=='string'||!data.nome)throw Error('PDF não confirmado.');
+    const raw=atob(data.base64),bytes=Uint8Array.from(raw,x=>x.charCodeAt(0));
+    if(String.fromCharCode(...bytes.slice(0,5))!=='%PDF-')throw Error('Arquivo inválido.');
+    return new Blob([bytes],{type:'application/pdf'});
+  }
+  function downloadPdf13(data,previewToo=false){
+    const url=URL.createObjectURL(blobPdf13(data)),a=document.createElement('a');a.href=url;a.download=data.nome;document.body.append(a);a.click();a.remove();
+    if(previewToo)window.open(url,'_blank','noopener,noreferrer');
+    setTimeout(()=>URL.revokeObjectURL(url),180000);
+  }
+  sigepBaixarCartilha13=async()=>{try{downloadPdf13(await rpc('cartilha13'));}catch(e){alert(e.message);}};
+  async function entregaDialog13(month,id,auto=false){
+    const dialog=document.createElement('dialog');dialog.style.cssText='width:min(92vw,680px);padding:24px;border:0;border-radius:12px;color:#17394d';
+    const text=(tag,value)=>{const e=document.createElement(tag);e.textContent=value;return e};
+    const heading=text('h2',auto?'Serviço encerrado com sucesso!':'Assinatura e encaminhamento da Parte Diária');heading.style.color='#19753b';
+    const info=text('p',auto?'Serviço arquivado. Gerando PDF para download…':'Consulte a situação do PDF.');dialog.append(heading,info);
+    const alertHead=text('h3','ATENÇÃO — PROVIDÊNCIAS OBRIGATÓRIAS');alertHead.style.color='#a52222';dialog.append(alertHead);
+    const ol=document.createElement('ol');for(const line of ['Localize e confira o PDF gerado.','Realize a assinatura digital pelo Gov.br.','Baixe o PDF assinado e confira a assinatura no VALIDAR.','Anexe o PDF assinado ao SIGEP.'])ol.append(text('li',line));dialog.append(ol);
+    const caution=text('p','Não encaminhe a Parte Diária sem assinatura. Homologação: nenhum e-mail real será enviado.');caution.style.color='#a52222';dialog.append(caution);
+    const btn=(label,fn)=>{const b=text('button',label);b.type='button';b.className='secondary';b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){info.textContent=e.message;}finally{b.disabled=false;}};dialog.append(b);return b};
+    btn('Baixar / visualizar PDF',async()=>{downloadPdf13(await rpc('pdf13',month,id),true);info.textContent='PDF gerado e download solicitado. Confira a pasta Downloads.';});
+    const gov=text('a','Assinar no Gov.br');gov.href='https://assinador.iti.br/';gov.target='_blank';gov.rel='noopener noreferrer';gov.style.cssText='display:block;margin:12px 0';dialog.append(gov);
+    const val=text('a','Validar assinatura eletrônica');val.href='https://validar.iti.gov.br/';val.target='_blank';val.rel='noopener noreferrer';val.style.cssText='display:block;margin:12px 0';dialog.append(val);
+    const f=document.createElement('input');f.type='file';f.accept='.pdf,application/pdf';dialog.append(text('label','Anexar PDF assinado'),f);
+    const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';label.append(check,document.createTextNode(' Confirmei a assinatura no VALIDAR e conferi a Parte Diária.'));dialog.append(label);
+    btn('Arquivar PDF assinado',async()=>{if(!f.files?.[0]||!check.checked)throw Error('Selecione o PDF assinado e confirme a conferência.');if(f.files[0].size>8*1024*1024)throw Error('PDF acima de 8 MB.');const data=await rpc('anexarAssinado13',month,id,await toBase64(f.files[0]),true);info.textContent='PDF arquivado. '+data.verificacao;});
+    btn('Baixar PDF assinado',async()=>downloadPdf13(await rpc('baixarAssinado13',month,id)));
+    btn('Visualizar texto do e-mail',async()=>{const data=await rpc('envioStatus13',month,id);const body=text('pre','Para: '+data.destinatario+'\nAssunto: '+data.assunto+'\n\n'+data.corpo);body.style.cssText='white-space:pre-wrap;background:#edf3f7;padding:12px';dialog.querySelector('pre')?.remove();dialog.append(body);info.textContent='Situação: '+data.status;});
+    btn('Simular envio à P3',async()=>{if(!confirm('Registrar uma simulação sem enviar e-mail real?'))return;const data=await rpc('simularEnvio13',month,id);info.textContent=data.mensagem;});
+    const done=btn('CIENTE',()=>dialog.close());done.style.cssText='display:block;margin-top:16px;background:#19753b;color:white';dialog.addEventListener('cancel',e=>e.preventDefault());dialog.addEventListener('close',()=>dialog.remove());
+    document.body.append(dialog);dialog.showModal();
+    if(auto){try{downloadPdf13(await rpc('pdf13',month,id),true);info.textContent='A Parte Diária em PDF foi gerada. O download foi solicitado conforme as configurações do navegador.';window.open(gov.href,'_blank','noopener,noreferrer');}catch(e){info.textContent='Serviço arquivado, mas PDF automático não confirmado: '+e.message+' Use o botão para tentar novamente ou consulte o PDF pelo histórico.';}}
+    else{try{const st=await rpc('envioStatus13',month,id);info.textContent='Situação: '+st.status;}catch(e){info.textContent=e.message;}}
+  }
+
   async function preencherNumero13(){
     if(s.num?.trim()||!s.ini||!navigator.onLine)return;
     const year=s.ini.slice(0,4),id=localServiceId;
@@ -219,11 +257,8 @@ function clienteNuvemSIGEP_() {
   function preItem(p){
     if(!p||typeof p!=='object')return null;
     const nome=String(p.nome||'').trim().replace(/\s+/g,' '),doc=preNorm(p.doc),cat=String(p.cat||''),grad=cat==='PM'?String(p.grad||'').trim():'';
-    const nomeSimulado=/^[\p{L}][\p{L} .'’-]{1,99}$/u.test(nome)&&/\p{L}/u.test(nome.slice(1));
-    const idSimulado=/^\d{3}$/.test(doc)&&doc!=='000';
-    const legado=/^(TESTE|EXEMPLO)\s+[\p{L}0-9 -]{1,80}$/iu.test(nome)&&/^(TESTE|EXEMPLO)-[A-Z0-9-]{1,32}$/.test(doc);
-    if(nome.length>100||!(nomeSimulado&&idSimulado||legado)||!['V','PS','PM'].includes(cat))return null;
-    if(cat==='PM'&&!/^(Cel|Ten Cel|TC|Maj|Cap|1º Ten|2º Ten|Asp Of|Asp|Cad|Subten|1º Sgt|2º Sgt|3º Sgt|Cb|Sd|Al Sd|Al Cb|Al Sgt|Al Of) PM$/i.test(grad))return null;
+    if(nome.length<2||nome.length>150||!/\p{L}/u.test(nome)||/[\u0000-\u001f]/.test(nome)||!doc||doc.length>80||/[\u0000-\u001f]/.test(doc)||!['V','PS','PM'].includes(cat))return null;
+    if(grad&&!/^(Cel|Ten Cel|TC|Maj|Cap|1º Ten|2º Ten|Asp Of|Asp|Cad|Subten|1º Sgt|2º Sgt|3º Sgt|Cb|Sd|Al Sd|Al Cb|Al Sgt|Al Of) PM$/i.test(grad))return null;
     return {nome,doc,cat,grad};
   }
   function preKeys(){return Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).filter(k=>k&&k.startsWith(prePrefix))}
@@ -370,9 +405,10 @@ function clienteNuvemSIGEP_() {
     finally{preBusy=false;preLoadPending();preNotify();preSchedulePending(true);}
   }
   preCadastroBuscarLocal=preLocalSearch;
+  preCadastroMilitares13=()=>{const map=new Map(preCatalog.rows.filter(p=>p.cat==='PM').map(p=>[p.doc,p]));for(const p of prePending.values())if(p.cat==='PM')map.set(p.doc,p);return [...map.values()].map(p=>({nome:p.nome,mat:p.doc,grad:p.grad||''}));};
   preCadastroAtualizarStatus=preStatus;
   preCadastroRegistrar=(p,automatic=false)=>{
-    const item=preItem(p);if(!item){preLastDoc='';preLastName='';preError='Informe um nome inventado e um identificador de 001 a 999.';preNotify();return;}
+    const item=preItem(p);if(!item){preLastDoc='';preLastName='';preError='Informe nome e documento válidos, usando dados fictícios na homologação.';preNotify();return;}
     preLastDoc=item.doc;preLastName=preNorm(item.nome);
     // Documento é a chave: homônimos com documentos diferentes são pessoas distintas.
     const confirmed=preCatalog.rows.find(r=>r.doc===item.doc),pending=prePending.get(item.doc);
@@ -628,6 +664,7 @@ function clienteNuvemSIGEP_() {
       apply(remote.snapshot,'Histórico');mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;
       try{await preencherNumero13();}catch(e){status('Próximo número ainda não confirmado: '+e.message,'err');}
       status('Serviço encerrado. Histórico e Word confirmados no Drive do BPM.','ok');$('feedback').textContent='Serviço arquivado. Formulário disponível para o próximo turno.';
+      if(!quiet)void entregaDialog13((entry.state.ini||entry.closedAt).slice(0,7),entry.id,true);
     }catch(e){if(String(e.message).includes('CHAVES_ATUALIZADAS13')){localStorage.removeItem(PENDING);pendingClose=null;status('Chaves atualizadas por outra sessão. Refaça a conferência no Checkout.','err');if(!quiet)alert('Chaves atualizadas por outra sessão. Refaça a conferência no Checkout.');return;}ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
     finally{closing=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}}
   }
@@ -874,6 +911,7 @@ function clienteNuvemSIGEP_() {
             finally{b.disabled=false;}
           };actions.append(b);
         }
+        if(!trash){const b=document.createElement('button');b.type='button';b.textContent='Assinatura / encaminhamento';b.className='secondary';b.onclick=()=>entregaDialog13(row.archiveMonth||(row.ini||row.closedAt).slice(0,7),row.id);actions.append(b);}
         for(const [label,action] of (trash?[['Restaurar','restaurar']]:[['Retificar','retificar'],['Reabrir','reabrir'],['Mover para lixeira','cancelar']])){
           const b=document.createElement('button');b.type='button';b.className=action==='cancelar'?'danger':'secondary';b.textContent=label;
           b.onclick=()=>manageHistory(row,action,b);actions.append(b);
@@ -1257,7 +1295,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 13.2.0 — homologação';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 13.3.0 — homologação';
   autoSync();keySchedule();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
