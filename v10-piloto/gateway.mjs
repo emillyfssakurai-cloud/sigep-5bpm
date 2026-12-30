@@ -6,7 +6,7 @@ import {resolve,dirname} from 'node:path';
 
 export function validateRequest(x){
   const counts={lerNuvem:0,mesclarNuvem:3,salvarNuvem:2,encerrarNuvem:5,listarRecentes:0,listarMeses:0,buscarHistorico:3,lerHistorico:2,listarLixeira:1,gerirHistorico:8,buscarPreCadastro:1,salvarPreCadastro:1,listarPreCadastros:1,catalogoHistorico:1};
-  return !!x&&typeof x==='object'&&Object.hasOwn(counts,x.method)&&Array.isArray(x.args)&&x.args.length===counts[x.method];
+  return !!x&&typeof x==='object'&&Object.hasOwn(counts,x.method)&&Array.isArray(x.args)&&(x.args.length===counts[x.method]||x.method==='encerrarNuvem'&&x.args.length===6);
 }
 export function signRequest(x,secret,ts=Date.now(),nonce=randomBytes(16).toString('hex')){
   if(!validateRequest(x))throw Error('Operação inválida');
