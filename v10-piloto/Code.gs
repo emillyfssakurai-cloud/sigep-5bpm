@@ -623,9 +623,25 @@ function sigepMerge_(base,local,remote){
     return sigepCopy_(l);
   }
   const snapshot={...remote,state:merge(base.state,local.state,remote.state,['state']),drafts:merge(base.drafts,local.drafts,remote.drafts,['drafts'])};
+  // Datas, horas e tipo de turno são um conjunto dependente: não combinar
+  // o início de uma edição com o término calculado em outra.
+  const camposPeriodo=['ini','hi','fim','hf','turno','periodoManual13','periodoPrevisto13'];
+  const grupo=x=>Object.fromEntries(camposPeriodo.map(k=>[k,x.state[k]]));
+  const pb=grupo(base),pl=grupo(local),pr=grupo(remote);
+  if(!sigepEqual_(pb,pl)&&!sigepEqual_(pb,pr)&&!sigepEqual_(pl,pr)){
+    for(const k of camposPeriodo){
+      if(!sigepEqual_(local.state[k],remote.state[k])&&!conflicts.includes('state.'+k))conflicts.push('state.'+k);
+      if(local.state[k]===undefined)delete snapshot.state[k];else snapshot.state[k]=sigepCopy_(local.state[k]);
+    }
+  }
+  // Se o ano escolhido mudou em relação à origem do número, não herdar
+  // silenciosamente a numeração de outro exercício.
+  const ano=x=>String(x.state.ini||'').slice(0,4);
+  if(ano(snapshot)!==ano(local)&&!sigepEqual_(snapshot.state.num,remote.state.num))snapshot.state.num=remote.state.num||'';
+  if(ano(snapshot)!==ano(remote)&&sigepEqual_(snapshot.state.num,remote.state.num)&&!sigepEqual_(ano(local),ano(remote)))snapshot.state.num=local.state.num||'';
   // A primeira assunção confirmada não pode ser substituída por uma aba que ainda não a conhecia.
   if(!base.state.assumidoEm&&remote.state.assumidoEm&&local.state.assumidoEm!==remote.state.assumidoEm){
-    for(const k of ['assumidoEm','ini','hi','fim','hf','turno','num','periodoManual13','resp','respGrad','respMat','anterior','anteriorGrad','anteriorMat']){
+    for(const k of ['assumidoEm','ini','hi','fim','hf','turno','num','periodoManual13','periodoPrevisto13','resp','respGrad','respMat','anterior','anteriorGrad','anteriorMat']){
       if(!sigepEqual_(local.state[k],base.state[k])&&!sigepEqual_(local.state[k],remote.state[k])&&!conflicts.includes('state.'+k))conflicts.push('state.'+k);
       if(remote.state[k]===undefined)delete snapshot.state[k];else snapshot.state[k]=sigepCopy_(remote.state[k]);
     }
