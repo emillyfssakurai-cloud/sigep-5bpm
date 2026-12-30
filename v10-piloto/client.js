@@ -25,6 +25,10 @@ function moduloPassagemSIGEP_() {
   }
   function proximo(state) {
     const nova = blank();
+    const periodo = sigepProximoPeriodo_(state);
+    if(periodo)Object.assign(nova,periodo);
+    // Reutiliza a identificação confirmada na passagem; a graduação pode ser corrigida manualmente.
+    Object.assign(nova,{anterior:state.resp||'',anteriorMat:state.respMat||'',anteriorGrad:state.respGrad||'',resp:state.prox||'',respMat:state.proxMat||'',respGrad:state.proxGrad||''});
     const atual = origem(state);
     const lista = recebidas(state).filter(p => !p.resolvida).map(p => ({nome:p.nome, origem:p.origem, nota:p.nota.trim()}));
     for (const item of itens(state)) lista.push({nome:item.nome, origem:atual, nota:item.nota.trim()});
@@ -128,7 +132,7 @@ function moduloPassagemSIGEP_() {
   render = function () {
     original();
     const anteriores = recebidas(s);
-    if (tab === 'Conferência') {
+    if (tab === 'Checkout') {
       const host = $('conferencia');
       const issues = validarBase();
       const fields = [
@@ -530,6 +534,8 @@ function clienteNuvemSIGEP_() {
         mark(sigepNormalize_({version:1,archiveVersion:2,state:blank(),drafts:{Pessoas:null,Documentos:null},history:[],serviceId:'primeiro'}),0);
       }
       ready=true;blocked=false;remoteCandidate=null;$('cloudRestore').hidden=true;
+      // Só sugerir datas após consultar a nuvem e quando o rascunho realmente estiver vazio.
+      if(!pendingClose&&!exitSaving&&!draftPending()&&sigepPeriodoVazio_(s)){Object.assign(s,sigepPeriodo_());if(!save())throw Error('Não foi possível preservar o período sugerido.');renderPreservingFocus();}
       status(pendingClose?'Encerramento pendente: o sistema tentará novamente automaticamente. Não altere o serviço.':key(pack())===synced?'Nuvem conectada. Nenhuma alteração pendente.':'Dados locais aguardando sincronização.',key(pack())===synced&&!pendingClose?'ok':'wait');
     }catch(e){ready=false;status('Nuvem indisponível: '+e.message+' — preserve os dados locais.','err');}
     finally{busy=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}}
@@ -984,7 +990,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 13.0.1 — homologação';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 13.0.2 — homologação';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
