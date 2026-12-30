@@ -906,14 +906,38 @@ function limpezaSIGEP_(){
   verificarConta_(false);
   const p=pastas_(),backup=p[3],now=Date.now(),day=86400000;
   let removed=0;
-  const snapshots=[],files=backup.getFiles();
-  while(files.hasNext()){
-    const f=files.next();
-    if(/^backup-\d{4}-\d{2}-\d{2}-r\d+(?:-g\d+)?\.json$/.test(f.getName()))snapshots.push(f);
-  }
-  snapshots.sort((a,b)=>b.getLastUpdated().getTime()-a.getLastUpdated().getTime());
-  // Não remover a última cópia diária mesmo se o sistema ficou sem alterações por meses.
-  for(const f of snapshots.slice(1))if(now-f.getLastUpdated().getTime()>30*day){f.setTrashed(true);removed++;}
+  // Considerar as cópias antigas e as atuais, inclusive as segmentadas.
+  // A limpeza é autorizada somente se a cópia de referência estiver íntegra.
+  removed+=exclusivo_(()=>{
+    const snapshots=[],files=backup.getFiles();
+    const pattern=/^backup-\d{4}-\d{2}-\d{2}-r\d+(?:-g\d+)?(?:-k\d+-p\d+(?:-seg2)?)?\.json$/;
+    while(files.hasNext()){
+      const f=files.next();
+      if(pattern.test(f.getName()))snapshots.push(f);
+    }
+    snapshots.sort((a,b)=>b.getLastUpdated().getTime()-a.getLastUpdated().getTime()||b.getName().localeCompare(a.getName()));
+    const pointer=PropertiesService.getScriptProperties().getProperty('SIGEP_BACKUP_INCREMENTAL_FILE');
+    const ref=snapshots.find(f=>f.getName()===pointer)||snapshots[0];
+    if(!ref)return 0;
+    try{
+      const data=JSON.parse(ref.getBlob().getDataAsString('UTF-8'));
+      if(!data.snapshot||!Number.isSafeInteger(data.revision))return 0;
+      validarSnapshot_(data.snapshot);
+      if(data.chaves?.formato==='segmentado')chaves13BackupDiarioLer_(backup,ref.getName(),data.chaves);
+      else if(data.chaves)chaves13Validar_(data.chaves);
+    }catch(_){return 0;}
+    let count=0;
+    for(const f of snapshots.slice(1)){
+      const name=f.getName();
+      if(name===ref.getName()||name===pointer||now-f.getLastUpdated().getTime()<=30*day)continue;
+      // Cópias segmentadas são movidas à lixeira junto do respectivo marcador;
+      // nenhuma pasta órfã, original ou geração ativa é eliminada.
+      const dir=name.endsWith('-seg2.json')?chaves13BackupDiarioPasta_(backup,name,false):null;
+      f.setTrashed(true);count++;
+      if(dir){dir.setTrashed(true);count++;}
+    }
+    return count;
+  });
   for(const [folderName,pattern,days] of [
     ['Conflitos',/^conflito-\d{4}-\d{2}-\d{2}-r\d+-[a-zA-Z0-9-]+-(?:local|remoto)\.json$/,30],
     ['Temporarios',/^tmp-[a-zA-Z0-9._-]+$/,7],
