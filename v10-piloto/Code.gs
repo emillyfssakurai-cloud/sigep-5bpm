@@ -1398,7 +1398,13 @@ function chaves13Operar_(op){
  verificarConta_(false);
  return exclusivo_(()=>{
   const p=pastas_(),anterior=chaves13Manifesto_(p[0]),b=chaves13Ler_(p[0]),a=lerEstado_(p[0]);
-  if(!a.snapshot||sigepEpoch_(a.snapshot)!==op?.serviceId)throw Error('Serviço não confirmado ou turno alterado. Sincronize o serviço.');
+  // Uma resposta perdida não transforma uma operação já confirmada em nova operação.
+  const confirmado=b.auditoria.find(e=>e.opId===op?.opId);
+  if(confirmado){
+   if(confirmado.request!==JSON.stringify(op))throw Error('Identificador reutilizado.');
+   return {...confirmado.result,saved:true,revision:b.revision,alreadyApplied:true};
+  }
+  if(!a.snapshot||sigepEpoch_(a.snapshot)!==op?.serviceId)throw Error('Operação de turno anterior não confirmada. Preserve o registro para conferência; não será atribuída ao turno atual.');
   const s=a.snapshot.state,actor=chaves13Militar_({nome:s.resp,matricula:s.respMat,graduacao:s.respGrad}),now=new Date();
   const r=chaves13Aplicar_(b,op,{actor,serviceId:op.serviceId,now:now.toISOString(),year:Utilities.formatDate(now,'America/Campo_Grande','yyyy')});
   if(r.changed){
