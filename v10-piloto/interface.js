@@ -9,10 +9,8 @@ function renderPreservingFocus(){
   const row=inside?old.closest('[data-sigep-id]'):null,cell=row?old.closest('td'):null;
   const cellIndex=cell?cell.cellIndex:-1,fieldIndex=cell?[...cell.querySelectorAll('input,select,textarea,button')].indexOf(old):-1;
   let selection=null;try{if(inside&&typeof old.selectionStart==='number')selection=[old.selectionStart,old.selectionEnd]}catch(_){}
-  const preQuery=id==='preCadastroBusca'?old.value:null;
   render();
   let target=id?$(id):null;
-  if(preQuery!==null&&target){target.value=preQuery;agendarPreCadastro();}
   if(!target&&row){const next=[...$('app').querySelectorAll('[data-sigep-id]')].find(e=>e.dataset.sigepId===row.dataset.sigepId);target=next?.cells[cellIndex]?.querySelectorAll('input,select,textarea,button')[fieldIndex]}
   if(!target&&aria&&!row)target=[...$('app').querySelectorAll('[aria-label]')].find(e=>e.getAttribute('aria-label')===aria);
   if(target){try{target.focus({preventScroll:true});if(selection)target.setSelectionRange(...selection)}catch(_){}}
@@ -101,71 +99,72 @@ function panel(title,content){return `<section class="panel"><h2>${title}</h2>${
 
 const routineInstruction="O Permanência deverá realizar as atividades abaixo durante o serviço, garantindo a atualização das planilhas de controle, o atendimento e o encaminhamento das demandas, bem como o registro de eventuais alterações e pendências no campo de observações.";
 
-let preCadastroBuscar=null,preCadastroRegistrar=null,preCadastroAtualizarStatus=null;
-let preCadastroTimer=null,preCadastroGeneration=0;
-function preCadastroPanel(){
-  return '<section class="person-card" aria-label="Pré-cadastro de pessoas"><h3 style="margin-top:0">Pesquisar pessoa pré-cadastrada</h3><p class="muted">Demonstração: utilize somente dados fictícios. Exemplo de nome: TESTE Pessoa A; documento: TESTE-001. Ao registrar uma entrada com esse formato, o cadastro básico é salvo automaticamente para reutilização.</p><div class="field"><label for="preCadastroBusca">Nome ou documento de teste</label><input id="preCadastroBusca" type="text" autocomplete="off" maxlength="100" placeholder="Digite pelo menos 3 caracteres..." aria-controls="preCadastroResultados" oninput="event.stopPropagation();agendarPreCadastro(event)" oncompositionend="agendarPreCadastro(event)" onchange="event.stopPropagation()" onkeydown="teclaPreCadastro(event)"></div><div id="preCadastroResultados" aria-live="polite" style="max-height:280px;overflow:auto"></div><p id="preCadastroStatus" class="muted" role="status"></p></section>';
+let preCadastroBuscarLocal=null,preCadastroRegistrar=null,preCadastroAtualizarStatus=null;
+let preCadastroAtivo=false;
+function campoNomePreCadastro(i){
+  const id='pn-'+i;
+  return '<div class="field" id="preCadastroNomeWrap" style="position:relative" onfocusout="sairPreCadastro(event)"><label for="'+id+'">Nome completo</label><input id="'+id+'" autocomplete="off" type="text" aria-controls="preCadastroResultados" aria-expanded="false" onfocus="sugerirPreCadastro(event)" oninput="sugerirPreCadastro(event)" oncompositionend="sugerirPreCadastro(event)" onkeydown="teclaPreCadastro(event)"><div id="preCadastroResultados" hidden style="position:absolute;top:100%;left:0;right:0;z-index:30;max-height:260px;overflow:auto;background:#fff;border:1px solid #cbd5df;border-radius:6px;box-shadow:0 6px 14px #0002;padding:5px" aria-live="polite"></div></div>';
 }
-function invalidarPreCadastro(){
-  clearTimeout(preCadastroTimer);preCadastroTimer=null;return ++preCadastroGeneration;
+function ocultarPreCadastro(){
+  preCadastroAtivo=false;
+  const host=$('preCadastroResultados'),input=$('pn-0');
+  if(host){host.hidden=true;host.replaceChildren();}
+  if(input)input.setAttribute('aria-expanded','false');
 }
-function agendarPreCadastro(event){
-  const generation=invalidarPreCadastro();
-  const host=$('preCadastroResultados'),input=$('preCadastroBusca');
-  if(!host||!input)return;
-  host.replaceChildren();
+function sairPreCadastro(event){
+  if(!$('preCadastroNomeWrap')?.contains(event.relatedTarget))ocultarPreCadastro();
+}
+function sugerirPreCadastro(event){
   if(event?.isComposing)return;
+  const input=$('pn-0'),host=$('preCadastroResultados');
+  if(!input||!host)return;
+  preCadastroAtivo=true;
   const q=input.value.trim();
-  if(q.length<3)return;
-  preCadastroTimer=setTimeout(()=>{preCadastroTimer=null;if(generation===preCadastroGeneration&&$('preCadastroBusca')===input)void pesquisarPreCadastro()},600);
+  host.replaceChildren();
+  if(q.length<3||!preCadastroBuscarLocal){host.hidden=true;input.setAttribute('aria-expanded','false');return;}
+  const data=preCadastroBuscarLocal(q);
+  if(!data?.rows?.length){
+    host.hidden=true;input.setAttribute('aria-expanded','false');return;
+  }
+  host.hidden=false;input.setAttribute('aria-expanded','true');
+  for(const p of data.rows){
+    const b=document.createElement('button');b.type='button';b.className='secondary';
+    b.style.cssText='display:block;width:100%;text-align:left;white-space:normal;margin:3px 0;padding:8px 10px;font-weight:400';
+    b.textContent=p.nome+' · '+p.doc+' · '+({V:'Visitante',PS:'Prestador de serviço',PM:'Militar'}[p.cat]||'')+(p.grad?' · '+p.grad:'');
+    b.onclick=()=>preencherPreCadastro(p);
+    b.onkeydown=e=>{
+      if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const next=e.key==='ArrowDown'?b.nextElementSibling:b.previousElementSibling;if(next?.tagName==='BUTTON')next.focus();else if(e.key==='ArrowUp')input.focus();}
+      else if(e.key==='Escape'){e.preventDefault();input.focus();ocultarPreCadastro();}
+    };
+    host.append(b);
+  }
+  if(data.total>data.rows.length){const more=document.createElement('small');more.textContent='Digite mais letras para refinar os resultados.';host.append(more);}
+}
+function atualizarSugestoesPreCadastro(){
+  if(tab==='Pessoas'&&preCadastroAtivo&&document.activeElement===$('pn-0'))sugerirPreCadastro();
 }
 function teclaPreCadastro(event){
   if(event.isComposing)return;
-  if(event.key==='Enter'){event.preventDefault();void pesquisarPreCadastro();}
-  else if(event.key==='Escape'){invalidarPreCadastro();$('preCadastroResultados')?.replaceChildren();}
-  else if(event.key==='ArrowDown'){const first=$('preCadastroResultados')?.querySelector('button');if(first){event.preventDefault();first.focus();}}
+  const first=$('preCadastroResultados')?.querySelector('button');
+  if(event.key==='ArrowDown'&&first){event.preventDefault();first.focus();}
+  else if(event.key==='Enter'&&first){event.preventDefault();first.click();}
+  else if(event.key==='Escape')ocultarPreCadastro();
 }
 function preencherPreCadastro(p){
   if(tab!=='Pessoas'||!$('pn-0'))return;
-  if(personHasDraft(0)&&!confirm('Substituir os campos do cadastro em edição pelo pré-cadastro selecionado? A entrada ainda não foi registrada.'))return;
-  invalidarPreCadastro();
+  // O nome digitado para buscar não é uma alteração a confirmar.
+  const outros=['pd','pg','pp','ps','pa','pb','cadg','cadgObs'].some(k=>$(k+'-0')?.value.trim())||$('pc-0')?.value!=='V'||($('pe-0')?.value!==$('pe-0')?.defaultValue);
+  if(outros&&!confirm('Substituir os campos do cadastro em edição pelo cadastro selecionado? A entrada ainda não foi registrada.'))return;
+  ocultarPreCadastro();
   for(const [k,v] of Object.entries({pn:p.nome,pd:p.doc,pc:p.cat,pg:p.grad||'',ps:'',pp:'',pa:'',pb:'',pe:time(),cadg:'',cadgObs:''})){
     const el=$(k+'-0');if(el)el.value=v;
   }
-  const input=$('preCadastroBusca');if(input)input.value='';
   syncPersonFields(0);syncCadgFields(0);captureDraft();save();
-  const res=$('preCadastroResultados');if(res)res.textContent='Cadastro básico preenchido. Confira os dados e informe o novo destino, horário, crachá e resultado da checagem.';
   $('pa-0')?.focus();
-}
-async function pesquisarPreCadastro(){
-  const generation=invalidarPreCadastro();
-  const host=$('preCadastroResultados'),input=$('preCadastroBusca');if(!host||!input)return;
-  const q=input.value.trim();if(q.length<3){host.replaceChildren();return;}
-  if(!preCadastroBuscar){host.textContent='Pesquisa ainda não disponível.';return;}
-  const live=()=>$('preCadastroResultados')===host&&$('preCadastroBusca')===input&&generation===preCadastroGeneration&&input.value.trim()===q;
-  host.textContent='Pesquisando…';
-  try{
-    const data=await preCadastroBuscar(q);
-    if(!live())return;
-    if(!data||!Array.isArray(data.rows))throw Error('Resposta inválida.');
-    host.replaceChildren();
-    const status=document.createElement('p');status.className='muted';status.textContent=data.total?data.total+' cadastro(s) encontrado(s).'+(data.total>20?' Refine a busca para ver mais resultados.':' Selecione o cadastro desejado.'):'Nenhum pré-cadastro encontrado. Registre uma nova entrada de teste.';host.append(status);
-    for(const p of data.rows){
-      const b=document.createElement('button');b.type='button';b.className='secondary';
-      b.style.cssText='display:block;width:100%;text-align:left;white-space:normal;margin:4px 0;padding:9px 12px';
-      b.textContent=p.nome+' · '+p.doc+' · '+({V:'Visitante',PS:'Prestador de serviço',PM:'Militar'}[p.cat]||'')+(p.grad?' · '+p.grad:'');
-      b.onclick=()=>{if(live())preencherPreCadastro(p)};
-      b.onkeydown=e=>{
-        if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const next=e.key==='ArrowDown'?b.nextElementSibling:b.previousElementSibling;if(next?.tagName==='BUTTON')next.focus();else if(e.key==='ArrowUp')input.focus();}
-        else if(e.key==='Escape'){e.preventDefault();invalidarPreCadastro();host.replaceChildren();input.focus();}
-      };
-      host.append(b);
-    }
-  }catch(e){if(live())host.textContent='Não foi possível pesquisar: '+e.message;}
 }
 
 const personKeys=['pn','pd','pc','pg','pp','ps','pa','pb','pe','cadg','cadgObs'];
-function personForm(i){const id=k=>k+'-'+i;return `<section class="person-card" data-person-index="${i}"><h3>Novo cadastro de entrada</h3><div class="fields">${entry('Nome completo',id('pn'))}${entry('Documento / matrícula',id('pd'))}${select('Categoria',id('pc'),[['V','Visitante'],['PS','Prestador de serviço'],['PM','Militar de outra unidade']]).replace('<select ','<select onchange="syncPersonFields('+i+')" ')}<div id="rankWrap-${i}" hidden style="display:none">${select('Posto / graduação do militar',id('pg'),rankOptions(drafts.Pessoas?.[i]?.pg,true))}</div><div id="serviceWrap-${i}" hidden style="display:none">${entry('Qual a prestação de serviço?',id('ps'))}</div>${entry('Placa / prefixo',id('pp'))}${entry('Destino / autorização',id('pa'))}${entry('Crachá nº',id('pb'))}${entry('Entrada',id('pe'),'time',time())}${select('Checagem no CADG — OBRIGATÓRIO',id('cadg'),[['','Selecione'],['Sem alterações','Sem alterações'],['Com alterações','Com alterações'],['Pendente','Pendente / indisponível'],['NA','Não aplicável (justificar)']]).replace('<div class="field">','<div class="field cadg-required">').replace('<select ','<select required aria-required="true" onchange="syncCadgFields('+i+')" ')}<div class="field wide" id="cadgDetail-${i}" hidden style="display:none"><label for="${id('cadgObs')}" id="cadgDetailLabel-${i}">Qual alteração? / providências adotadas</label><textarea id="${id('cadgObs')}" autocomplete="off"></textarea></div></div></section>`}
+function personForm(i){const id=k=>k+'-'+i;return `<section class="person-card" data-person-index="${i}"><h3>Novo cadastro de entrada</h3><div class="fields">${campoNomePreCadastro(i)}${entry('Documento / matrícula',id('pd'))}${select('Categoria',id('pc'),[['V','Visitante'],['PS','Prestador de serviço'],['PM','Militar de outra unidade']]).replace('<select ','<select onchange="syncPersonFields('+i+')" ')}<div id="rankWrap-${i}" hidden style="display:none">${select('Posto / graduação do militar',id('pg'),rankOptions(drafts.Pessoas?.[i]?.pg,true))}</div><div id="serviceWrap-${i}" hidden style="display:none">${entry('Qual a prestação de serviço?',id('ps'))}</div>${entry('Placa / prefixo',id('pp'))}${entry('Destino / autorização',id('pa'))}${entry('Crachá nº',id('pb'))}${entry('Entrada',id('pe'),'time',time())}${select('Checagem no CADG — OBRIGATÓRIO',id('cadg'),[['','Selecione'],['Sem alterações','Sem alterações'],['Com alterações','Com alterações'],['Pendente','Pendente / indisponível'],['NA','Não aplicável (justificar)']]).replace('<div class="field">','<div class="field cadg-required">').replace('<select ','<select required aria-required="true" onchange="syncCadgFields('+i+')" ')}<div class="field wide" id="cadgDetail-${i}" hidden style="display:none"><label for="${id('cadgObs')}" id="cadgDetailLabel-${i}">Qual alteração? / providências adotadas</label><textarea id="${id('cadgObs')}" autocomplete="off"></textarea></div></div></section>`}
 function syncPersonFields(i){
   syncMilitaryFields(i);
   const service=$('pc-'+i).value==='PS';
@@ -234,10 +233,10 @@ function resizeRoutineObs(el){el.style.height='auto';el.style.height=Math.max(75
 function docCounts(){return [s.docs.length,...['Recebido','Entregue','Pendente'].map(v=>s.docs.filter(d=>d.situacao===v).length)]}
 function docStats(){return '<div class="stats" id="docStats" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin-bottom:14px">'+['Total de documentos','Recebidos','Entregues','Pendentes'].map((label,i)=>'<div class="stat">'+label+'<b>'+docCounts()[i]+'</b></div>').join('')+'</div>'}
 function refreshDocStats(){const host=$('docStats');if(host)host.querySelectorAll('b').forEach((el,i)=>el.textContent=docCounts()[i])}
-function render(){ $('nav').innerHTML=nav.map(n=>`<button class="${tab===n?'active':''}" onclick="go('${n}')">${n}</button>`).join('');let h='';if(tab==='Início')h=homeDashboard();
+function render(){ preCadastroAtivo=false; $('nav').innerHTML=nav.map(n=>`<button class="${tab===n?'active':''}" onclick="go('${n}')">${n}</button>`).join('');let h='';if(tab==='Início')h=homeDashboard();
 if(tab==='Serviço')h=panel('Identificação da Parte Diária',`<p class="muted">Informe as datas e os horários do serviço conforme o turno realizado.</p><div class="fields">${field('Número da Parte Diária (sem o ano)','num')}${rankField('Posto / graduação do permanência responsável','respGrad')}${field('Nome do permanência responsável','resp')}${field('Matrícula do permanência responsável','respMat')}${shiftFields()}${rankField('Posto / graduação do militar anterior','anteriorGrad')}${field('Assumi o serviço de (nome)','anterior')}${field('Matrícula do militar anterior (opcional)','anteriorMat')}</div>`);
 if(tab==='Rotina')h=panel('1. Rotina do serviço (Checklist)',`<p class="form-instruction">A rotina do serviço consiste em um checklist das atividades que deverão ser realizadas pelo Permanência durante o turno, permitindo acompanhar o cumprimento das tarefas, registrar observações e identificar eventuais pendências.</p><div class="scroll"><table class="routine-checklist"><thead><tr><th style="width:39%">Atividade</th><th style="width:23%">Situação</th><th style="width:38%">Observações</th></tr></thead><tbody>${s.rot.map((r,i)=>`<tr><td style="font-size:13px;font-weight:600">${activities[i]}</td><td><select aria-label="Situação da atividade ${i+1}" onchange="sr(${i},'status',this.value)">${['','C','P','NA'].map(v=>`<option ${v===r.status?'selected':''} value="${v}">${({C:'Cumprida',P:'Pendente',NA:'Não aplicável'})[v]||'Selecione'}</option>`).join('')}</select></td><td><textarea rows="3" aria-label="Observações da atividade ${i+1}" style="min-height:75px;resize:vertical" oninput="resizeRoutineObs(this);sr(${i},'obs',this.value)">${esc(r.obs)}</textarea></td></tr>`).join('')}</tbody></table></div>`);
-if(tab==='Pessoas')h=panel('2. Entrada e saída de pessoas',`<p class="form-instruction">O Permanência deverá controlar e registrar a entrada e a saída de visitantes, prestadores de serviço e militares de outras unidades, conferindo a identificação, o destino e a autorização de ingresso, realizando a checagem obrigatória no CADG e garantindo o controle da entrega e da devolução dos crachás.</p><p class="muted">Conforme o modelo: V (visitante), PS (prestador de serviço), PM (militar de outra unidade). Consulta ao SIGO somente para V e PS, pelos meios institucionais autorizados. Indique a autorização de ingresso. A checagem no CADG é uma confirmação manual separada, pelos meios autorizados; não há integração nem decisão automática de ingresso.</p><div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin-bottom:14px"><div class="stat">Total de ingressos<b>${s.people.length}</b></div><div class="stat">Visitantes<b>${s.people.filter(p=>p.cat==='V').length}</b></div><div class="stat">Prestadores<b>${s.people.filter(p=>p.cat==='PS').length}</b></div><div class="stat">Militares<b>${s.people.filter(p=>p.cat==='PM').length}</b></div></div><p class="muted">Cadastre uma pessoa por vez. O total aumenta automaticamente após registrar a entrada. Em seguida, preencha o próximo cadastro.</p>${drafts.Pessoas?.length>1?`<p class="notice">Há ${drafts.Pessoas.length} cadastros em edição recuperados da versão anterior. Registre ou descarte cada um para avançar.</p>`:''}${preCadastroPanel()}<div id="personForms" class="person-forms">${personForm(0)}</div><p class="muted">Registre somente o resultado da checagem e, se houver alteração, a informação estritamente necessária e as providências autorizadas. Não transcreva antecedentes, dados de terceiros ou informações sigilosas do CADG.</p><div class="actions"><button onclick="addPerson()">Registrar entrada</button><button class="secondary" onclick="discardDraft()">Limpar cadastro em edição</button></div><h3>Registros do serviço (${s.people.length})</h3><div class="scroll"><table><thead><tr><th>Nome / categoria</th><th>Destino / autorização</th><th>Crachá</th><th>Entrada</th><th>Saída</th><th>Devolução</th><th>Checagem CADG</th><th>Ação</th></tr></thead><tbody>${s.people.map((p,i)=>`<tr data-sigep-id="${esc(p._sigepId)}"><td>${esc(personName(p))} · ${esc(p.cat)}<br><small>${esc(p.doc)} ${esc(p.placa)}</small>${p.prestacao?`<br><small>${esc(p.prestacao)}</small>`:''}</td><td><input aria-label="Destino / autorização" value="${esc(p.destino)}" onchange="sp(${i},'destino',this.value)"></td><td>${esc(p.cracha)}</td><td>${esc(p.entrada)}</td><td><input autocomplete="off" type="time" aria-label="Saída" value="${esc(p.saida)}" onchange="sp(${i},'saida',this.value)">${!p.saida?`<button onclick="sp(${i},'saida',time())">Saída agora</button>`:''}</td><td><select aria-label="Devolução" onchange="sp(${i},'devolucao',this.value)">${['','Sim','Não','NA'].map(v=>`<option ${v===p.devolucao?'selected':''}>${v}</option>`).join('')}</select></td><td>${esc(cadgLabel(p))}<br><small>${esc(p.cadgHora||'')} ${esc(p.cadgObs||'')}</small>${`<button class="secondary" onclick="confirmCadg(${i})">${cadgNeedsReview(p)?'Informar resultado':'Atualizar checagem'}</button>`}</td><td><button class="secondary" onclick="remove('people',${i})">Excluir</button></td></tr>`).join('')}</tbody></table></div>`);
+if(tab==='Pessoas')h=panel('2. Entrada e saída de pessoas',`<p class="form-instruction">O Permanência deverá controlar e registrar a entrada e a saída de visitantes, prestadores de serviço e militares de outras unidades, conferindo a identificação, o destino e a autorização de ingresso, realizando a checagem obrigatória no CADG e garantindo o controle da entrega e da devolução dos crachás.</p><p class="muted">Conforme o modelo: V (visitante), PS (prestador de serviço), PM (militar de outra unidade). Consulta ao SIGO somente para V e PS, pelos meios institucionais autorizados. Indique a autorização de ingresso. A checagem no CADG é uma confirmação manual separada, pelos meios autorizados; não há integração nem decisão automática de ingresso.</p><div class="stats" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr));margin-bottom:14px"><div class="stat">Total de ingressos<b>${s.people.length}</b></div><div class="stat">Visitantes<b>${s.people.filter(p=>p.cat==='V').length}</b></div><div class="stat">Prestadores<b>${s.people.filter(p=>p.cat==='PS').length}</b></div><div class="stat">Militares<b>${s.people.filter(p=>p.cat==='PM').length}</b></div></div><p class="muted">Cadastre uma pessoa por vez. O total aumenta automaticamente após registrar a entrada. Em seguida, preencha o próximo cadastro.</p>${drafts.Pessoas?.length>1?`<p class="notice">Há ${drafts.Pessoas.length} cadastros em edição recuperados da versão anterior. Registre ou descarte cada um para avançar.</p>`:''}<div id="personForms" class="person-forms">${personForm(0)}</div><p id="preCadastroStatus" class="muted" role="status"></p><p class="muted">Registre somente o resultado da checagem e, se houver alteração, a informação estritamente necessária e as providências autorizadas. Não transcreva antecedentes, dados de terceiros ou informações sigilosas do CADG.</p><div class="actions"><button onclick="addPerson()">Registrar entrada</button><button class="secondary" onclick="discardDraft()">Limpar cadastro em edição</button></div><h3>Registros do serviço (${s.people.length})</h3><div class="scroll"><table><thead><tr><th>Nome / categoria</th><th>Destino / autorização</th><th>Crachá</th><th>Entrada</th><th>Saída</th><th>Devolução</th><th>Checagem CADG</th><th>Ação</th></tr></thead><tbody>${s.people.map((p,i)=>`<tr data-sigep-id="${esc(p._sigepId)}"><td>${esc(personName(p))} · ${esc(p.cat)}<br><small>${esc(p.doc)} ${esc(p.placa)}</small>${p.prestacao?`<br><small>${esc(p.prestacao)}</small>`:''}</td><td><input aria-label="Destino / autorização" value="${esc(p.destino)}" onchange="sp(${i},'destino',this.value)"></td><td>${esc(p.cracha)}</td><td>${esc(p.entrada)}</td><td><input autocomplete="off" type="time" aria-label="Saída" value="${esc(p.saida)}" onchange="sp(${i},'saida',this.value)">${!p.saida?`<button onclick="sp(${i},'saida',time())">Saída agora</button>`:''}</td><td><select aria-label="Devolução" onchange="sp(${i},'devolucao',this.value)">${['','Sim','Não','NA'].map(v=>`<option ${v===p.devolucao?'selected':''}>${v}</option>`).join('')}</select></td><td>${esc(cadgLabel(p))}<br><small>${esc(p.cadgHora||'')} ${esc(p.cadgObs||'')}</small>${`<button class="secondary" onclick="confirmCadg(${i})">${cadgNeedsReview(p)?'Informar resultado':'Atualizar checagem'}</button>`}</td><td><button class="secondary" onclick="remove('people',${i})">Excluir</button></td></tr>`).join('')}</tbody></table></div>`);
 if(tab==='Documentos')h=panel('3. Protocolo de documentos oficiais',`<p class="form-instruction">O Permanência deverá realizar o controle e o registro de todos os documentos oficiais recebidos durante o serviço, garantindo a correta identificação, o número do protocolo, o encaminhamento ao setor responsável e a conferência do recebimento, registrando eventuais pendências para conhecimento do seu substituto.</p>${docStats()}<div class="fields">${entry('Hora','dh','time',time())}${entry('Remetente / identificação','dr')}${entry('Tipo de documento','dn')}${entry('Número do protocolo','dproto')}${entry('Destinatário / setor','dd')}${select('Situação','ds',[['Recebido','Recebido'],['Entregue','Entregue'],['Pendente','Pendente']])}</div><div class="actions"><button onclick="addDoc()">Adicionar documento</button><button class="secondary" onclick="discardDraft()">Limpar cadastro em edição</button></div><h3>Documentos registrados (${s.docs.length})</h3><div class="scroll"><table><thead><tr><th>Hora</th><th>Remetente</th><th>Tipo de documento</th><th>Nº do protocolo</th><th>Setor</th><th>Situação</th><th>Ação</th></tr></thead><tbody>${s.docs.map((d,i)=>`<tr data-sigep-id="${esc(d._sigepId)}"><td>${esc(d.hora)}</td><td>${esc(d.remetente)}</td><td>${esc(d.documento)}</td><td>${esc(d.protocolo||'—')}</td><td>${esc(d.destino)}</td><td><select onchange="sd(${i},'situacao',this.value)">${['Recebido','Entregue','Pendente'].map(v=>`<option ${v===d.situacao?'selected':''}>${v}</option>`).join('')}</select></td><td><button class="secondary" onclick="remove('docs',${i})">Excluir</button></td></tr>`).join('')}</tbody></table></div>`);
 if(tab==='Alterações')h=panel('4. Alterações e conferência do serviço',`${field('Material','mat','textarea')}${field('Pessoal (alterações)','pes','textarea')}${field('Outras alterações','alt','textarea')}${field('Observação do Permanência (opcional)','observacao','textarea')}${field('Pendências / conferências (opcional)','pendencias','textarea')}${field('Providência para o próximo turno (opcional)','providencia','textarea')}<button class="secondary" onclick="for(let k of ['mat','pes','alt'])if(!s[k])set(k,'Sem alteração.');render()">Preencher campos vazios como sem alteração (após conferência)</button>`);
 if(tab==='Finalizar'){h=panel('5. Passagem de serviço',`<p class="form-instruction">Ao término do serviço, o Permanência deverá conferir todas as informações registradas no sistema, pois os dados inseridos durante o turno serão utilizados automaticamente na elaboração da Parte Diária. Após a conferência, deverá realizar o download da Parte Diária, garantindo o armazenamento do documento para posterior assinatura e encaminhamento ao setor responsável. Somente após salvar o documento e repassar as alterações e pendências ao seu substituto, o Permanência deverá encerrar o serviço no sistema, guardando uma cópia no histórico local. O download é indispensável para preservar os registros antes de iniciar um novo turno.</p><div class="fields">${rankField('Posto / graduação do substituto legal','proxGrad')}${field('Nome do substituto legal','prox')}${field('Matrícula do substituto legal (opcional)','proxMat')}</div><p>Fiz a passagem do serviço ao meu substituto legal, com as alterações e pendências registradas nesta parte diária e demais ordens em vigor.</p><button type="button" class="secondary" onclick="go('Conferência')">Abrir conferência</button><div class="actions"><button onclick="exportWord()">Gerar parte diária em Word</button><button class="secondary" onclick="preview()">Conferir / imprimir PDF</button><button class="secondary" onclick="emailReport()"><svg aria-hidden="true" focusable="false" width="20" height="16" viewBox="0 0 24 18" style="vertical-align:-3px;margin-right:6px"><path fill="#4285F4" d="M1 18h4V7L0 3v14a1 1 0 0 0 1 1z"/><path fill="#34A853" d="M19 18h4a1 1 0 0 0 1-1V3l-5 4z"/><path fill="#EA4335" d="M5 7l7 5.3L19 7V1l-7 5.3L5 1z"/><path fill="#C5221F" d="M0 3v1l5 4V1L3 .2A2 2 0 0 0 0 2z"/><path fill="#FBBC04" d="M19 1v7l5-4V2a2 2 0 0 0-3-1.8z"/></svg>Abrir no Gmail</button><button class="danger" onclick="newShift()">Encerrar e guardar no histórico</button></div><p class="muted">Salve a Parte Diária e use Abrir no Gmail. Na nova mensagem, informe o destinatário, anexe o arquivo salvo e envie.</p>`)}
