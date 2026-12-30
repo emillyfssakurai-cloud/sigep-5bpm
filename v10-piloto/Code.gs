@@ -547,6 +547,7 @@ function doPost(e) {
       case 'envioStatus13': if(a.length!==2)throw Error('Argumentos inválidos.');result=envioStatus13_(...a);break;
       case 'anexarAssinado13': if(a.length!==4)throw Error('Argumentos inválidos.');result=anexarAssinado13_(...a);break;
       case 'simularEnvio13': if(a.length!==2)throw Error('Argumentos inválidos.');result=simularEnvio13_(...a);break;
+      case 'encaminharP313': if(a.length!==6)throw Error('Argumentos inválidos.');result=encaminharP313_(...a);break;
       case 'baixarAssinado13': if(a.length!==2)throw Error('Argumentos inválidos.');result=baixarAssinado13_(...a);break;
       case 'sugerirNumero13': if(a.length!==2)throw Error('Argumentos inválidos.');result=sugerirNumero13_(...a);break;
       case 'lerNuvem': if(a.length!==0)throw new Error('Argumentos inválidos.');result=lerNuvem_();break;
@@ -1577,19 +1578,36 @@ function conferirAnexoEnvio13_(folder,id,status){
  return {blob,sha256:status.sha256,tamanho:blob.getBytes().length};
 }
 function lerEnvio13_(folder,id){
- const f=arquivo_(folder,id+'-encaminhamento.json');return f?JSON.parse(f.getBlob().getDataAsString('UTF-8')):{status:'aguardando_assinatura'};
+ const f=arquivo_(folder,id+'-encaminhamento.json'),old=f?JSON.parse(f.getBlob().getDataAsString('UTF-8')):{status:'aguardando_assinatura'};
+ const recibo=arquivo_(folder,id+'-envio-p3.json'),intencao=arquivo_(folder,id+'-envio-intencao.json');
+ if(recibo){const x=JSON.parse(recibo.getBlob().getDataAsString('UTF-8'));if(x.status!=='enviado'||!x.sha256)throw Error('Recibo de envio inconsistente. Consulte o administrador.');return x;}
+ if(intencao){const x=JSON.parse(intencao.getBlob().getDataAsString('UTF-8'));return {...x,status:'envio_incerto',mensagem:'Tentativa de envio registrada. Não reenvie antes da conferência administrativa.'};}
+ return old;
+}
+// Autorizar o escopo de envio sem disparar mensagens.
+function autorizarEnvioSIGEP13(){
+ verificarConta_(true);
+ if(CONTA_SIGEP!=='bpmcoxim@gmail.com')throw Error('Use exclusivamente a conta de Coxim.');
+ const quota=MailApp.getRemainingDailyQuota();console.log('Autorização de envio disponível. Cota restante: '+quota);return quota;
+}
+function modoEnvioP313_(entry){
+ const p=PropertiesService.getScriptProperties(),desde=Date.parse(p.getProperty('SIGEP_ENVIO_REAL_DESDE')||''),fechado=Date.parse(entry.closedAt||'');
+ // Nunca habilitar o envio por parâmetro vindo do navegador. A ativação é uma decisão administrativa.
+ const code=p.getProperty('SIGEP_ENVIO_CODIGO')||'',root=p.getProperty('SIGEP_TEST_FOLDER_ID')||'';
+ return CONTA_SIGEP==='bpmcoxim@gmail.com'&&p.getProperty('SIGEP_ENVIO_REAL_P3')==='SIM'&&root&&p.getProperty('SIGEP_ENVIO_REAL_RAIZ_ID')===root&&code.length>=32&&Number.isFinite(desde)&&Number.isFinite(fechado)&&fechado>=desde?'real':'homologacao';
 }
 function envioStatus13_(month,id){
  verificarConta_(false);
  return exclusivo_(()=>{
   const p=pastas_(),a=parteArquivada13_(p,month,id),old=lerEnvio13_(a.folder,id),resumo=envioResumo13_(a.entry);
   let anexo=null,erroAnexo='';
-  if(['assinatura_declarada_conferida','simulado'].includes(old.status)){
+  if(['assinatura_declarada_conferida','simulado','enviado','envio_incerto','enviando'].includes(old.status)){
    try{const conf=conferirAnexoEnvio13_(a.folder,id,old);anexo={nome:nomePdf13_(a.entry).replace(/\.pdf$/,' - ASSINADO.pdf'),sha256:conf.sha256,tamanho:conf.tamanho};}catch(e){erroAnexo=e.message;}
   }
   // Após a simulação, exibir a mensagem registrada, não um resumo recalculado por versão posterior.
-  const mensagem=old.status==='simulado'&&typeof old.corpo==='string'&&typeof old.assunto==='string'?{destinatario:old.destino,remetente:old.remetente,assunto:old.assunto,corpo:old.corpo}:resumo;
-  return {...old,...mensagem,modo:'homologacao',anexo,erroAnexo,podeSimular:old.status==='assinatura_declarada_conferida'&&Boolean(anexo)};
+  const mensagem=['simulado','enviado','envio_incerto','enviando'].includes(old.status)&&typeof old.corpo==='string'&&typeof old.assunto==='string'?{destinatario:old.destino,remetente:old.remetente,assunto:old.assunto,corpo:old.corpo}:resumo;
+  const modo=modoEnvioP313_(a.entry),pronto=old.status==='assinatura_declarada_conferida'&&Boolean(anexo);
+  return {...old,...mensagem,modo,anexo,erroAnexo,podeSimular:modo==='homologacao'&&pronto,podeEnviar:modo==='real'&&pronto};
  });
 }
 function anexarAssinado13_(month,id,base64,confirmacao){
@@ -1598,7 +1616,7 @@ function anexarAssinado13_(month,id,base64,confirmacao){
  const blob=Utilities.newBlob(Utilities.base64Decode(base64),'application/pdf');pdfBytes13_(blob);
  return exclusivo_(()=>{
   const p=pastas_(),a=parteArquivada13_(p,month,id),old=lerEnvio13_(a.folder,id);
-  if(old.status==='simulado')throw Error('Encaminhamento já simulado.');
+  if(['simulado','enviado','envio_incerto','enviando'].includes(old.status))throw Error('Encaminhamento já registrado. Não substitua o anexo.');
   const original=arquivo_(a.folder,id+'-original.pdf');if(!original)throw Error('Gere primeiro o PDF original.');
   if(digestPdf13_(original.getBlob())===digestPdf13_(blob))throw Error('O PDF é idêntico ao original sem assinatura.');
   const digest=digestPdf13_(blob),name=id+'-assinado.pdf';
@@ -1612,11 +1630,13 @@ function baixarAssinado13_(month,id){
  verificarConta_(false);
  return exclusivo_(()=>{const p=pastas_(),a=parteArquivada13_(p,month,id),f=arquivo_(a.folder,id+'-assinado.pdf');if(!f)throw Error('PDF assinado não anexado.');return pdfResposta13_(f.getBlob(),nomePdf13_(a.entry).replace(/\.pdf$/,' - ASSINADO.pdf'));});
 }
-function simularEnvio13_(month,id){
+function simularEnvio13_(month,id,sha256=null){
  verificarConta_(false);
  return exclusivo_(()=>{
   const p=pastas_(),a=parteArquivada13_(p,month,id),old=lerEnvio13_(a.folder,id);
   if(old.status==='simulado')return old;
+  if(modoEnvioP313_(a.entry)!=='homologacao')throw Error('Modo de encaminhamento mudou. Atualize a tela.');
+  if(sha256!==null&&old.sha256!==sha256)throw Error('O anexo mudou. Confira novamente.');
   if(old.status!=='assinatura_declarada_conferida')throw Error('Anexe o PDF assinado e confira a assinatura antes de simular.');
   const conf=conferirAnexoEnvio13_(a.folder,id,old),resumo=envioResumo13_(a.entry);
   // Nenhum e-mail real é enviado na homologação. Registro imutável do conteúdo e anexo.
@@ -1628,5 +1648,33 @@ function simularEnvio13_(month,id){
   gravarImutavel_(a.folder,nome,Utilities.newBlob(JSON.stringify(final),'application/json',nome));
   gravarImutavel_(pastaMes_(pasta_(p[3],'Historico PDF'),month,true),nome,Utilities.newBlob(JSON.stringify(final),'application/json',nome));
   json_(a.folder,id+'-encaminhamento.json',final);return final;
+ });
+}
+
+// Um clique explícito, destinatário fixo, arquivo conferido e trilha persistente antes do envio.
+function encaminharP313_(month,id,sha256,modo,codigo,confirmacao){
+ verificarConta_(false);
+ if(confirmacao!==true||typeof sha256!=='string'||!sha256||!['real','homologacao'].includes(modo))throw Error('Confirme o encaminhamento.');
+ if(modo==='homologacao')return simularEnvio13_(month,id,sha256);
+ return exclusivo_(()=>{
+  const p=pastas_(),a=parteArquivada13_(p,month,id),old=lerEnvio13_(a.folder,id);
+  if(modoEnvioP313_(a.entry)!=='real')throw Error('Envio real não autorizado nesta implantação.');
+  const esperado=PropertiesService.getScriptProperties().getProperty('SIGEP_ENVIO_CODIGO')||'';
+  if(typeof codigo!=='string'||!igual_(codigo,esperado))throw Error('Código de autorização de envio incorreto.');
+  if(old.status==='enviado')return old;
+  if(['envio_incerto','enviando'].includes(old.status))throw Error('Já existe uma tentativa de envio. Solicite conferência administrativa, sem repetir.');
+  if(old.status!=='assinatura_declarada_conferida'||old.sha256!==sha256)throw Error('Anexo não confirmado ou alterado. Confira novamente.');
+  const conf=conferirAnexoEnvio13_(a.folder,id,old),resumo=envioResumo13_(a.entry);
+  if(resumo.destinatario!=='p3_5bpm@pm.ms.gov.br'||resumo.remetente!=='bpmcoxim@gmail.com')throw Error('Endereço institucional não autorizado.');
+  if(MailApp.getRemainingDailyQuota()<1)throw Error('Cota de envio indisponível. Tente novamente após a liberação da cota.');
+  const nome=nomePdf13_(a.entry).replace(/\.pdf$/,' - ASSINADO.pdf'),backup=pastaMes_(pasta_(p[3],'Historico PDF'),month,true);
+  const out={...old,status:'enviando',tentativaEm:new Date().toISOString(),destino:resumo.destinatario,remetente:resumo.remetente,assunto:resumo.assunto,corpo:resumo.corpo,anexo:{nome,sha256:conf.sha256,tamanho:conf.tamanho},responsavel:[a.entry.state.respGrad,a.entry.state.resp,a.entry.state.respMat].filter(Boolean).join(' '),autoria:'Responsável declarado no serviço; não comprova identidade do operador.'};
+  const guardar=(n,x)=>{const b=Utilities.newBlob(JSON.stringify(x),'application/json',n);gravarImutavel_(a.folder,n,b);gravarImutavel_(backup,n,b);};
+  // Persistir antes da chamada externa: resposta perdida nunca gera reenvio automático.
+  guardar(id+'-envio-intencao.json',out);json_(a.folder,id+'-encaminhamento.json',out);
+  try{MailApp.sendEmail({to:resumo.destinatario,subject:resumo.assunto,body:resumo.corpo,attachments:[conf.blob.setName(nome)],name:'Permanência do 5º BPM'});}
+  catch(_){throw Error('O resultado do envio não pôde ser confirmado. Consulte o e-mail institucional antes de qualquer nova tentativa.');}
+  const recibo={...out,status:'enviado',enviadoEm:new Date().toISOString(),mensagem:'Envio aceito pelo serviço de e-mail. Recebimento pela P3 não confirmado.'};
+  guardar(id+'-envio-p3.json',recibo);json_(a.folder,id+'-encaminhamento.json',recibo);return recibo;
  });
 }
