@@ -195,6 +195,42 @@ function clienteNuvemSIGEP_() {
     return reply.result;
   };
   const rpc = direct;
+
+  // Fila independente do turno: não altera o histórico nem bloqueia o encerramento.
+  // Apenas dados fictícios no formato aceito pelo servidor.
+  const prePrefix=STORAGE_KEY+'-pre-cadastro-';
+  let preBusy=false,preError='';
+  function preKeys(){return Array.from({length:localStorage.length},(_,i)=>localStorage.key(i)).filter(k=>k&&k.startsWith(prePrefix))}
+  function preStatus(){
+    const el=$('preCadastroStatus');if(!el)return;
+    try{const n=preKeys().length;el.textContent=preError?preError+(n?' ('+n+' pré-cadastro(s) aguardando confirmação.)':''):n?'Pré-cadastro de teste: '+n+' aguardando confirmação na nuvem.':'';}catch(_){el.textContent='Não foi possível conferir a fila local de pré-cadastros.'}
+  }
+  async function flushPreCadastros(){
+    if(preBusy||!navigator.onLine)return;
+    preBusy=true;
+    try{
+      const keys=preKeys().slice(0,20);let errors=[];
+      for(const k of keys){
+        const raw=localStorage.getItem(k);if(!raw)continue;
+        try{const data=await rpc('salvarPreCadastro',JSON.parse(raw));if(data?.saved!==true)throw Error('Pré-cadastro não confirmado.');
+          if(localStorage.getItem(k)===raw)localStorage.removeItem(k);
+        }catch(e){errors.push(String(e.message||e));}
+      }
+      preError=errors.length?'Pré-cadastro não confirmado: '+errors[0]:'';
+    }catch(e){preError='Não foi possível preservar a fila de pré-cadastro: '+e.message;}
+    finally{preBusy=false;preStatus();}
+  }
+  preCadastroBuscar=q=>rpc('buscarPreCadastro',q);
+  preCadastroAtualizarStatus=preStatus;
+  preCadastroRegistrar=p=>{
+    const nome=String(p.nome||'').trim().replace(/\s+/g,' '),doc=String(p.doc||'').trim().toUpperCase();
+    if(nome.length>100||! /^(TESTE|EXEMPLO)\s+[\p{L}0-9 -]{1,80}$/iu.test(nome)||!/^(TESTE|EXEMPLO)-[A-Z0-9-]{1,32}$/.test(doc))return;
+    try{
+      const item={nome,doc,cat:p.cat,grad:p.cat==='PM'?p.grad:''};
+      localStorage.setItem(prePrefix+doc,JSON.stringify(item));preError='';preStatus();void flushPreCadastros();
+    }catch(e){preError='Entrada preservada, mas o pré-cadastro não foi salvo: '+e.message;preStatus();}
+  };
+
   let rev=0, synced='', baseCloud=null, ready=false, busy=false, closing=false, blocked=false, pendingClose=null, remoteCandidate=null;
   const cloudIndicator=document.createElement('small');
   cloudIndicator.id='cloudIndicator';cloudIndicator.setAttribute('role','status');cloudIndicator.setAttribute('aria-live','polite');
@@ -609,6 +645,7 @@ function clienteNuvemSIGEP_() {
     busy=true;lock(true);try{const latest=await rpc('lerNuvem');if(!latest.snapshot||latest.revision!==remoteCandidate.revision)throw Error('O estado remoto mudou; consulte novamente.');put(STORAGE_KEY+'-recuperacao-'+Date.now(),{snapshot:pack(),meta:get(META),pending:get(PENDING)});lastRaw=localStorage.getItem(STORAGE_KEY);apply(latest.snapshot);mark(latest.snapshot,latest.revision);rememberSync(null);localStorage.removeItem(PENDING);pendingClose=null;blocked=false;ready=true;remoteCandidate=null;$('cloudRestore').hidden=true;status('Versão da nuvem recuperada.','ok');}catch(e){status(e.message,'err');}finally{busy=false;lock(false);}
   };
   async function autoSync(){
+    if(!closing)void flushPreCadastros();
     if(blocked||closing||busy||conflict)return;
     if(!ready)await boot();
     if(!ready||blocked||closing||busy||conflict)return;
@@ -617,7 +654,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.0.4 · Ambiente de demonstração';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.0 · Ambiente de demonstração';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
