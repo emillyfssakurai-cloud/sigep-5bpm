@@ -447,7 +447,7 @@ function clienteNuvemSIGEP_() {
       if(historyChanged){histInvalidate();void refreshHistCatalog(true);}
       if(!sigepEqual_(sigepContent_(now),sigepContent_(m.snapshot)))apply(m.snapshot);
       mark(confirmed,remote.revision);if(changed)rememberSync(null);
-      if(historyChanged&&tab==='Histórico'&&historyRefreshHook)await historyRefreshHook();
+      // O catálogo será atualizado em segundo plano; não bloquear o salvamento do turno.
       const pending=!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud));
       status(pending?'Novas alterações aguardando sincronização.':'Sincronizado com o Drive do BPM.',pending?'wait':'ok');
     }catch(e){ready=false;status('Não sincronizado: '+e.message+' — dados mantidos localmente.','err');}
@@ -476,7 +476,7 @@ function clienteNuvemSIGEP_() {
       const remote=await rpc('lerNuvem');
       const arquivado=await rpc('lerHistorico',(entry.state.ini||entry.closedAt).slice(0,7),entry.id);
       if(!remote.snapshot||!arquivado||JSON.stringify(arquivado.state)!==JSON.stringify(entry.state))throw Error('O encerramento ainda não foi confirmado.');
-      histInvalidate();void refreshHistCatalog(true);
+      histInvalidate();void histSaveDoc({id:entry.id,archiveMonth:(entry.state.ini||entry.closedAt).slice(0,7),gestaoVersion:0},arquivado).catch(()=>{});void refreshHistCatalog(true);
       apply(remote.snapshot,'Histórico');mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;
       status('Serviço encerrado. Histórico e Word confirmados no Drive do BPM.','ok');$('feedback').textContent='Serviço arquivado. Formulário disponível para o próximo turno.';
     }catch(e){ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
@@ -644,7 +644,7 @@ function clienteNuvemSIGEP_() {
         try{await histUpdateDB('catalog',old=>epoch!==histEpoch||started<histInvalidatedAt()?old:old&&old.fetchedAt>started?old:snap);}catch(_){}
         if(epoch===histEpoch&&tab==='Histórico'&&historyRefreshHook)await historyRefreshHook();
         return true;
-      }catch(e){histProblem=String(e.message||e);return false;}
+      }catch(e){histProblem=String(e.message||e);if(epoch===histEpoch&&tab==='Histórico'&&$('histStatus')&&histCatalog)$('histStatus').textContent='Última cópia local — não foi possível atualizar o índice do Drive.';return false;}
     })();
     try{return await histFlight;}finally{
       histFlight=null;if(histAgain){histAgain=false;void refreshHistCatalog(true);}
@@ -652,6 +652,16 @@ function clienteNuvemSIGEP_() {
   }
   function histDocKey(row){return histMonth(row)+'/'+row.id+'/'+(row.gestaoVersion||0)}
   function histDocValid(e,row){return Boolean(e&&e.id===row.id&&e.state&&Array.isArray(e.state.people)&&Array.isArray(e.state.docs)&&Array.isArray(e.state.rot))}
+  async function histSaveDoc(row,entry){
+    const key=histDocKey(row),epoch=histEpoch;
+    if(!histDocValid(entry,row))return;
+    await histUpdateDB('docs',old=>{
+      if(epoch!==histEpoch)return old;
+      let docs=[{key,entry},...(Array.isArray(old)?old:[]).filter(d=>d.key!==key)].slice(0,20);
+      while(docs.length&&JSON.stringify(docs).length>8000000)docs.pop();
+      return docs;
+    });
+  }
   async function histReadDoc(row,trash=false){
     const key=histDocKey(row),epoch=histEpoch;
     // A versão do índice deve corresponder; lixeira e operações de gestão sempre usam o Drive.
@@ -663,14 +673,7 @@ function clienteNuvemSIGEP_() {
     }catch(_){}
     const entry=await rpc('lerHistorico',histMonth(row),row.id);
     if(!histDocValid(entry,row))throw Error('Registro não localizado ou incompatível.');
-    if(canCache&&epoch===histEpoch){
-      void histUpdateDB('docs',old=>{
-        if(epoch!==histEpoch)return old;
-        let docs=[{key,entry},...(Array.isArray(old)?old:[]).filter(d=>d.key!==key)].slice(0,20);
-        while(docs.length&&JSON.stringify(docs).length>8000000)docs.pop();
-        return docs;
-      }).catch(()=>{});
-    }
+    if(canCache&&epoch===histEpoch)void histSaveDoc(row,entry).catch(()=>{});
     return {entry,local:false};
   }
 
@@ -805,7 +808,7 @@ function clienteNuvemSIGEP_() {
       mode='search';currentSearch={month,term,offset};
       const seq=++request;heading.textContent='Resultado da busca no histórico';if(!quiet&&!histCatalog){statusEl.textContent='Buscando no Google Drive...';result.replaceChildren();}
       try{
-        const local=Boolean(histCatalog),data=local?histLocalSearch(histCatalog,month,term,offset):await rpc('buscarHistorico',month,term,offset);
+        const local=Boolean(histCatalog)&&(!navigator.onLine||!histProblem.includes('grande demais')),data=local?histLocalSearch(histCatalog,month,term,offset):await rpc('buscarHistorico',month,term,offset);
         if(!live()||seq!==request)return;
         statusEl.textContent=data.total+' serviço(s) encontrado(s).'+(data.total?' Exibindo '+(offset+1)+'–'+(offset+data.rows.length)+'.':'')+(local&&(!navigator.onLine||!histCheckedAt||histProblem)?' Última cópia local; atualização do Drive pendente.':'');
         mostrar(data.rows);
@@ -820,7 +823,7 @@ function clienteNuvemSIGEP_() {
       if(!live())return;
       const local=histRecent();
       if(local){loaded=recentCache=local;preencherMeses(local);}
-      if(mode==='trash')return;
+      if(mode==='trash')return showTrash(trashOffset,true);
       if(mode==='search'&&currentSearch)return pesquisar(currentSearch.month,currentSearch.term,currentSearch.offset,true);
       if(local){mostrarRecentes(local,!histCheckedAt||Boolean(histProblem));return;}
       const seq=++request;try{const data=await rpc('listarRecentes');if(live()&&seq===request&&mode==='recent'){loaded=recentCache=data;preencherMeses(data);mostrarRecentes(data);}}catch(e){if(live()&&seq===request)statusEl.textContent='Última lista preservada. Falha ao atualizar: '+e.message;}
