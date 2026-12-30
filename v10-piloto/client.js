@@ -167,6 +167,7 @@ function clienteNuvemSIGEP_() {
   const PENDING = STORAGE_KEY + '-encerramento-v1';
   const KEY_RECENT_CACHE=STORAGE_KEY+'-chaves-recentes-v1';
   const KEY_FLEET_CACHE=STORAGE_KEY+'-chaves-catalogo-v1';
+  const KEY_PANEL_CACHE=STORAGE_KEY+'-chaves-painel-local13';
   function clearFleetCache(){try{localStorage.removeItem(KEY_FLEET_CACHE)}catch(_){}}
   function clearRecentKeys(){try{localStorage.removeItem(KEY_RECENT_CACHE)}catch(_){}}
   const SESSION_EXIT13=STORAGE_KEY+'-sessao-encerrada13';
@@ -176,7 +177,7 @@ function clienteNuvemSIGEP_() {
     sessaoRevogada13=true;
     // Não apagar rascunhos, filas ou cópias de recuperação.
     try{persist();}catch(_){}
-    clearRecentKeys();clearFleetCache();
+    clearRecentKeys();clearFleetCache();try{localStorage.removeItem(KEY_PANEL_CACHE);}catch(_){}
     if(notificar)try{localStorage.setItem(SESSION_EXIT13,JSON.stringify({em:Date.now(),id:newRecordId()}));}catch(_){}
     document.documentElement.style.visibility='hidden';
     window.location.replace('/entrar');
@@ -1402,12 +1403,14 @@ function clienteNuvemSIGEP_() {
   }
 
 
-  // Catálogo de chaves: gravações críticas confirmadas pelo servidor; cadastro local com fila de 60 s.
+  // Chaves: fila local persistente, apresentação otimista e confirmação remota após 60 s.
   const keyQueuePrefix=STORAGE_KEY+'-chaves-fila13-';
   let keyData=null,keyBusy=false,keyTimer=null,keyError='',keySearch='',keyHistorySearch='',keyRefreshedAt=0,keyHistoryNeedsRefresh=false;
   let keyHistoryYear='',keyHistoryMonth='',keyHistoryType='',keyHistoryResult=null,keyHistoryTimer=null,keyHistorySeq=0,keyHistoryLoading=false,keyHistoryError='';
   const keyHistoryCache=new Map();
   let keyRecent=loadRecentKeys(),keyFleet=keyLoadFleet(),keySelectedId='',keyHistoryOpen=false;
+  let keyCached=keyLoadPanel13();
+  const KEY_SEND_DELAY13=60000;
   function keyStoreRecent(rows){
     // Cópia reduzida para exibição. Não contém matrícula nem estado autoritativo.
     const safe=rows.slice(0,20).map(r=>({id:r.id,tipo:r.tipo,em:r.em,veiculo:{prefixo:r.veiculo.prefixo,placa:r.veiculo.placa,secao:r.veiculo.secao,unidade:r.veiculo.unidade},militar:{nome:r.militar?.nome||'',graduacao:r.militar?.graduacao||''},setor:r.setor||'',localizacaoInicial:!!r.localizacaoInicial}));
@@ -1415,7 +1418,7 @@ function clienteNuvemSIGEP_() {
     try{localStorage.setItem(KEY_RECENT_CACHE,JSON.stringify(keyRecent))}catch(_){}
   }
   const keyNorm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();
-  // Somente identificação cadastral: a presença física da chave nunca vem do cache.
+  // Catálogo de identificação. A situação exibida em cache é sempre identificada como não atualizada.
   function keyFleetRows(rows){
     if(!Array.isArray(rows)||rows.length>5000)throw Error('Catálogo de viaturas inválido.');
     const campos=['id','placa','modelo','secao','unidade','vinculo'];
@@ -1440,6 +1443,53 @@ function clienteNuvemSIGEP_() {
     keyFleet=entry;
     try{localStorage.setItem(KEY_FLEET_CACHE,JSON.stringify(entry));}catch(_){/* ainda utilizável na memória desta aba */}
   }
+  function keyLoadPanel13(){
+    try{
+      const c=JSON.parse(localStorage.getItem(KEY_PANEL_CACHE)||'null');
+      if(c?.version!==1||!Number.isFinite(c.at)||c.at>Date.now()+300000||typeof c.data?.serviceId!=='string'||!Number.isSafeInteger(c.data.revision)||!Array.isArray(c.data.viaturas)||!Array.isArray(c.data.abertos)||!Array.isArray(c.data.movimentos))return null;
+      keyFleetRows(c.data.viaturas);
+      if(c.data.abertos.some(p=>!p?.id||!p.viaturaId||!p.retirada?.em||!p.retirada?.militar||!p.veiculo))return null;
+      return c;
+    }catch(_){return null;}
+  }
+  function keySavePanel13(data){
+    // Apenas os dados operacionais necessários à exibição, sem matrículas ou histórico integral.
+    const viaturas=keyFleetRows(data.viaturas).map(v=>({...v,condicao:data.viaturas.find(x=>x.id===v.id)?.condicao||'Não conferida'}));
+    const abertos=data.abertos.map(p=>({id:p.id,viaturaId:p.viaturaId,veiculo:{...p.veiculo},retirada:{em:p.retirada.em,serviceId:p.retirada.serviceId,militar:{nome:p.retirada.militar?.nome||'',graduacao:p.retirada.militar?.graduacao||''},setor:p.retirada.setor||'',finalidade:p.retirada.finalidade||'',localizacaoInicial:!!p.retirada.localizacaoInicial},devolucao:null}));
+    const cache={version:1,at:Date.now(),data:{revision:data.revision,serviceId:data.serviceId,viaturas,abertos,protocolos:[],movimentos:keyRecent?.rows||[]}};
+    keyCached=cache;
+    try{localStorage.setItem(KEY_PANEL_CACHE,JSON.stringify(cache));}catch(_){}
+  }
+  // Nunca alterar keyData (fonte confirmada) nem sua revisão. A projeção é apenas visual.
+  function keyProject13(data,queue,serviceId){
+    if(!data)return null;
+    const viaturas=JSON.parse(JSON.stringify(data.viaturas)),open=new Map(data.abertos.map(p=>[p.viaturaId,JSON.parse(JSON.stringify(p))])),known=new Map((data.protocolos||[]).map(p=>[p.id,p]));
+    const pending=new Set(),movements=new Map((data.movimentos||[]).map(m=>[m.id,m]));
+    const mark=(v,m)=>{pending.add(v.id);if(m&&!movements.has(m.id))movements.set(m.id,{...m,localPendente:true});};
+    for(const {op} of queue){
+      if(op.serviceId!==serviceId||data.serviceId!==serviceId)continue;
+      if(op.tipo==='retirar'){
+        const v=viaturas.find(v=>v.id===op.viaturaId);
+        if(!v?.ativo||open.has(v.id)||known.has(op.opId)||movements.has(op.opId+':r'))continue;
+        if(Boolean(op.localizacaoInicial)===(v.condicao==='Disponível'))continue;
+        const veiculo={prefixo:v.prefixo||'',placa:v.placa,modelo:v.modelo,secao:v.secao,unidade:v.unidade},militar={nome:op.nome||op.militar?.nome||'',graduacao:op.militar?.graduacao||''};
+        const p={id:op.opId,viaturaId:v.id,veiculo,retirada:{em:op.em,serviceId:op.serviceId,militar,setor:op.setor||'',localizacaoInicial:!!op.localizacaoInicial},devolucao:null};
+        open.set(v.id,p);known.set(p.id,p);mark(v,{id:p.id+':r',tipo:'Retirada',em:op.em,veiculo,militar,setor:p.retirada.setor,localizacaoInicial:p.retirada.localizacaoInicial});
+      }else if(op.tipo==='devolver'){
+        const p=[...open.values()].find(p=>p.id===op.protocoloId);if(!p)continue;
+        const v=viaturas.find(v=>v.id===p.viaturaId);if(!v)continue;
+        open.delete(v.id);v.condicao='Disponível';mark(v,{id:p.id+':d',tipo:'Devolução',em:op.em,veiculo:p.veiculo,militar:p.retirada.militar,setor:p.retirada.setor||''});
+      }else if(op.tipo==='conferir'){
+        const v=viaturas.find(v=>v.id===op.viaturaId);
+        if(!v?.ativo||open.has(v.id))continue;v.condicao=op.condicao;mark(v);
+      }
+    }
+    const abertos=[...open.values()];
+    const movimentos=[...movements.values()].sort((a,b)=>String(b.em).localeCompare(String(a.em))||String(b.id).localeCompare(String(a.id))).slice(0,20);
+    const resumo={disponiveis:viaturas.filter(v=>v.ativo&&v.condicao==='Disponível'&&!open.has(v.id)).length,pendentes:abertos,alteracoes:viaturas.filter(v=>v.ativo&&v.condicao!=='Disponível'&&!open.has(v.id))};
+    return {viaturas,abertos,movimentos,resumo,pending};
+  }
+  function keyView13(queue=keyQueue()){return keyProject13(keyData||keyCached?.data,queue,localServiceId);}
   const keyPlateNorm=v=>keyNorm(v).replace(/[\s-]/g,'');
   function keyFleetCombine(confirmed,waiting){
     const map=new Map(confirmed.map(v=>[v.id,v]));for(const v of waiting)map.set(v.id,{...map.get(v.id),...v});return [...map.values()];
@@ -1475,13 +1525,13 @@ function clienteNuvemSIGEP_() {
     const data=await rpc('chaves13Consultar');
     if(!data||!Array.isArray(data.viaturas)||!Array.isArray(data.abertos)||!Array.isArray(data.protocolos)||!data.resumo)throw Error('Resposta do protocolo inválida.');
     if(keyData?.revision!==data.revision){keyHistoryCache.clear();keyHistoryResult=null;keyHistorySeq++;keyHistoryLoading=false;keyHistoryError='';keyHistoryNeedsRefresh=Boolean(keyHistorySearch.trim()||keyHistoryYear||keyHistoryMonth||keyHistoryType);}
-    keySaveFleet(data);keyData=data;keyRefreshedAt=Date.now();if(Array.isArray(data.movimentos))keyStoreRecent(data.movimentos);return data;
+    keySaveFleet(data);keyData=data;keyRefreshedAt=Date.now();if(Array.isArray(data.movimentos))keyStoreRecent(data.movimentos);keySavePanel13(data);return data;
   }
   async function keyFlush(force=false){
     if(sessaoRevogada13||keyBusy||!navigator.onLine||closing||exitSaving&&!force)return false;
     keyBusy=true;clearTimeout(keyTimer);keyTimer=null;
     try{
-      const rows=keyQueue().filter(r=>force||r.due<=Date.now());
+      const rows=keyQueue().filter(r=>force||r.due<=Date.now()),confirmados=[];
       if(rows.length){
         if(!ready&&!busy)await boot();
         if(!ready||busy||blocked||conflict||pendingClose)throw Error('Sincronize o serviço antes de enviar as chaves.');
@@ -1493,10 +1543,11 @@ function clienteNuvemSIGEP_() {
           if(localStorage.getItem(row.k)!==row.raw)continue;
           const r=await rpc('chaves13Operar',row.op);
           if(r?.saved!==true)throw Error('Operação de chave não confirmada.');
-          if(localStorage.getItem(row.k)===row.raw)localStorage.removeItem(row.k);
+          confirmados.push(row);
         }
       }
-      await keyRefresh();keyError='';return true;
+      // Manter a fila até a nova situação do servidor chegar. Repetições usam o mesmo opId.
+      await keyRefresh();for(const row of confirmados)if(localStorage.getItem(row.k)===row.raw)localStorage.removeItem(row.k);keyError='';return true;
     }catch(e){keyError=String(e.message||e);return false;}
     finally{
       keyBusy=false;keyDraw();
@@ -1507,14 +1558,21 @@ function clienteNuvemSIGEP_() {
       }
     }
   }
-  async function keyEnqueue(tipo,fields,delay=0){
+  async function keyEnqueue(tipo,fields,delay=['retirar','devolver','conferir','cadastrar','editar'].includes(tipo)?KEY_SEND_DELAY13:0){
     if(keyBusy||exitSaving||closing)throw Error('Aguarde a operação atual.');
     if(!s.resp?.trim()||!s.respMat?.trim()||!s.respGrad)throw Error('Identifique o Permanência na aba Serviço antes de registrar.');
-    const existente=keyQueue().find(r=>r.op.tipo===tipo&&((tipo==='retirar'&&r.op.viaturaId===fields.viaturaId)||(tipo==='devolver'&&r.op.protocoloId===fields.protocoloId)));
-    if(existente)throw Error('Esta movimentação já está na fila. Utilize Atualizar / sincronizar; não registre novamente.');
+    const queue=keyQueue();
+    if(['retirar','devolver','conferir'].includes(tipo)){
+      if(!keyData||keyData.serviceId!==localServiceId||blocked||conflict)throw Error('Aguarde a primeira consulta ao Drive para confirmar o turno.');
+      if(queue.some(r=>r.op.serviceId!==localServiceId))throw Error('Há movimentação de outro turno aguardando conferência.');
+      const view=keyView13(queue),v=view.viaturas.find(v=>v.id===fields.viaturaId),p=view.abertos.find(p=>p.viaturaId===fields.viaturaId);
+      if(tipo==='retirar'&&(!v?.ativo||p||Boolean(fields.localizacaoInicial)===(v.condicao==='Disponível')))throw Error('A situação da chave mudou. Confira o registro.');
+      if(tipo==='conferir'&&(!v?.ativo||p||v.condicao==='Disponível'))throw Error('A situação da chave mudou. Confira o registro.');
+      if(tipo==='devolver'&&!view.abertos.some(p=>p.id===fields.protocoloId))throw Error('A devolução já foi registrada ou a situação mudou.');
+    }
     const op={opId:newRecordId(),tipo,serviceId:localServiceId,...fields};
     if(tipo==='retirar'||tipo==='devolver')op.em=tipo==='retirar'&&fields.em?fields.em:new Date().toISOString();
-    const row={op,due:Date.now()+delay};
+    const row={op,due:Math.max(Date.now()+delay,queue.length?queue[queue.length-1].due+1:0)};
     localStorage.setItem(keyQueuePrefix+op.opId,JSON.stringify(row));
     if(localStorage.getItem(keyQueuePrefix+op.opId)!==JSON.stringify(row))throw Error('Não foi possível confirmar a gravação local.');
     keyDraw();if(delay){keySchedule();return;}
@@ -1613,14 +1671,14 @@ function clienteNuvemSIGEP_() {
     const host=$('chaves13HistResultados');if(!host)return;host.replaceChildren();
     if(keyHistoryLoading)host.append(keyText('p','Consultando histórico…'));
     if(keyHistoryError)host.append(keyText('p',keyHistoryError));
-    const recent=keyData?.movimentos||keyRecent?.rows||[];
+    const recent=keyView13()?.movimentos||keyRecent?.rows||[];
     const f=keyHistoryFilters(),filtered=f.q||f.ano||f.mes||f.tipo;
     if(!keyHistoryResult&&!filtered&&(!keyData||!navigator.onLine||keyError)){
-      if(keyData||keyRecent)host.append(keyText('p','Cópia local — última consulta: '+keyStamp(keyRefreshedAt||keyRecent?.at)+'. Não representa necessariamente a localização atual das chaves.'));
+      if(keyData||keyRecent||keyCached)host.append(keyText('p','Cópia local — última consulta: '+keyStamp(keyRefreshedAt||keyCached?.at||keyRecent?.at)+'. Não representa necessariamente a localização atual das chaves.'));
       else host.append(keyText('p','Aguardando primeira consulta ao Drive.'));
     }
     const rows=keyHistoryResult?.rows||(!filtered?recent:[]);
-    for(const p of rows)host.append(keyText('p',keyStamp(p.em)+' · '+p.tipo+' · '+p.veiculo.placa+(p.tipo==='Retirada'?' · '+[p.militar?.graduacao,p.militar?.nome].filter(Boolean).join(' ')+(p.setor?' · Setor: '+p.setor:' · Setor não informado')+(p.localizacaoInicial?' · Localização inicial informada':''):' · Na Permanência'+(p.militar?.nome?' · Retirada anterior: '+p.militar.nome:'')+(p.setor?' · Setor anterior: '+p.setor:''))));
+    for(const p of rows)host.append(keyText('p',keyStamp(p.em)+' · '+p.tipo+' · '+p.veiculo.placa+(p.tipo==='Retirada'?' · '+[p.militar?.graduacao,p.militar?.nome].filter(Boolean).join(' ')+(p.setor?' · Setor: '+p.setor:' · Setor não informado')+(p.localizacaoInicial?' · Localização inicial informada':''):' · Na Permanência'+(p.militar?.nome?' · Retirada anterior: '+p.militar.nome:'')+(p.setor?' · Setor anterior: '+p.setor:''))+(p.localPendente?' · Salvo no navegador, aguardando Drive':'')));
     if(!rows.length&&!keyHistoryLoading&&!keyHistoryError&&(keyData||keyHistoryResult||keyRecent))host.append(keyText('p','Nenhuma movimentação encontrada.'));
     if(keyHistoryResult?.next)host.append(keyButton('Próximos 50 resultados',()=>keyHistoryFetch(keyHistoryResult.next)));
     if(keyHistoryResult?.cursor)host.append(keyButton('Primeiros resultados',()=>keyHistoryFetch(null)));
@@ -1655,15 +1713,15 @@ function clienteNuvemSIGEP_() {
     host.replaceChildren();
     host.append(keyButton('Cadastrar viatura',()=>keyCadastro(),false));
     let queue=[];try{queue=keyQueue()}catch(e){keyError=e.message;}
-    host.append(keyText('p',keyBusy?'Sincronizando…':keyError?'Atenção: '+keyError:queue.length?queue.length+' operação(ões) aguardando confirmação no Drive.':keyData?'Catálogo consultado no Drive.':keyFleet?'Cadastro local carregado. A situação das chaves será consultada no Drive.':'Catálogo ainda não confirmado.'));
-    if(queue.length||keyError)host.append(keyButton('Tentar sincronizar novamente',()=>keyFlush(true)));
+    host.append(keyText('p',keyBusy?'Sincronizando…':keyError?'Atenção: '+keyError:queue.length?queue.length+' operação(ões) aguardando confirmação no Drive.':keyData?'Catálogo consultado no Drive.':keyCached?'Última situação salva neste navegador. Atualizando pelo Drive…':keyFleet?'Cadastro local carregado. A situação das chaves será consultada no Drive.':'Catálogo ainda não confirmado.'));
+    if(queue.length||keyError)host.append(keyButton('Sincronizar agora',()=>keyFlush(true)));
     if(queue.length){
       const pending=document.createElement('div');pending.append(keyText('h3','Operações pendentes neste navegador'));
       for(const row of queue){pending.append(keyText('p',row.op.tipo+' — '+(row.op.viatura?.placa||row.op.viaturaId||row.op.protocoloId||'')+' · '+(row.due>Date.now()?'envio agendado':'aguardando confirmação')));}
       host.append(pending);
     }
     const search=keyField(host,'Onde está a chave? Pesquise nome, setor, placa ou modelo',keySearch);search.id='chaves13Busca';search.maxLength=120;search.placeholder='Nome, setor, placa ou modelo';search.oninput=()=>{keySearch=search.value;keySelectedId='';keyDraw();};
-    const confirmed=keyData?.viaturas||keyFleet?.rows||[],open=keyData?.abertos||[];
+    const view=keyView13(queue),confirmed=view?.viaturas||keyFleet?.rows||[],open=view?.abertos||[];
     const waiting=queue.filter(r=>['cadastrar','editar'].includes(r.op.tipo)).map(r=>({...r.op.viatura,ativo:confirmed.find(v=>v.id===r.op.viatura.id)?.ativo??true,condicao:'Cadastro local — aguardando Drive'}));
     const all=keyFleetCombine(confirmed,waiting);
     if(keySelectedId&&!all.some(v=>v.id===keySelectedId))keySelectedId='';
@@ -1671,8 +1729,8 @@ function clienteNuvemSIGEP_() {
     const sel=keySelectedId&&all.find(v=>v.id===keySelectedId);
     if(sel){const local=waiting.some(v=>v.id===sel.id);if(local&&keyError)sigepCadastroAviso13(aviso,'erro','Salvo no navegador; Drive não confirmado. '+keyError);else if(local)sigepCadastroAviso13(aviso,'ok','salvo neste navegador; envio ao Drive pendente.');else if(keyData)sigepCadastroAviso13(aviso,'ok','confirmado no Drive.');else sigepCadastroAviso13(aviso,'info','Cadastro no cache; confirmação do Drive pendente.');}else sigepCadastroAviso13(aviso);
     if(keySelectedId||keySearch.trim())host.append(keyButton('Mostrar todas as viaturas',()=>{keySelectedId='';keySearch='';keyDraw();}));
-    const matches=all.filter(v=>keySelectedId?v.id===keySelectedId:keyCurrentMatch(v,open.find(p=>p.viaturaId===v.id),keySearch,!!keyData));
-    const resumo=keyData?.resumo;
+    const matches=all.filter(v=>keySelectedId?v.id===keySelectedId:keyCurrentMatch(v,open.find(p=>p.viaturaId===v.id),keySearch,!!view));
+    const resumo=view?.resumo;
     if(resumo)host.append(keyText('p','Na Permanência: '+resumo.disponiveis+' · Retiradas: '+resumo.pendentes.length+' · Localização não informada: '+resumo.alteracoes.length));
     if(keySearch.trim())host.append(keyText('p',matches.length+' chave(s) localizada(s).'));
     if(keyData&&(!navigator.onLine||keyError))host.append(keyText('p','Última consulta: '+keyStamp(keyRefreshedAt)+'. A localização pode ter mudado.'));
@@ -1682,26 +1740,25 @@ function clienteNuvemSIGEP_() {
       if(!rows.length)host.append(keyText('p','Nenhum cadastro encontrado.'));
       for(const v of rows){
         const box=document.createElement('section');box.className='panel';
-        const p=open.find(x=>x.viaturaId===v.id),local=waiting.some(x=>x.id===v.id),cachedOnly=!local&&!keyData;
-        box.append(keyText('strong',v.placa),keyText('p',[v.modelo,v.secao,v.unidade].filter(Boolean).join(' · ')),keyText('p',local?'Cadastro local — aguardando Drive':cachedOnly?'Cadastro em cache — situação da chave não confirmada':!v.ativo?'Inativa':p?'Retirada — '+keyResponsavel(p):v.condicao==='Disponível'?'Na Permanência':'Localização não informada'));
+        const p=open.find(x=>x.viaturaId===v.id),local=waiting.some(x=>x.id===v.id),cachedOnly=!local&&!keyData,pendente=view?.pending.has(v.id);
+        box.append(keyText('strong',v.placa),keyText('p',[v.modelo,v.secao,v.unidade].filter(Boolean).join(' · ')),keyText('p',local?'Cadastro local — aguardando Drive':cachedOnly&&!view?'Cadastro em cache — situação da chave não confirmada':!v.ativo?'Inativa':p?'Retirada — '+keyResponsavel(p):v.condicao==='Disponível'?'Na Permanência':'Localização não informada'));
         if(p)box.append(keyText('p',keyLocalizacao(p)),keyText('small',(p.retirada.localizacaoInicial?'Localização informada em: ':'Retirada em: ')+keyStamp(p.retirada.em)));
+        if(pendente)box.append(keyText('small','✓ Salvo neste navegador — aguardando confirmação no Drive.'));else if(cachedOnly&&view)box.append(keyText('small','Última situação em cache — aguarde atualização.'));
         const b=document.createElement('div');b.className='actions';
         if(!local&&!cachedOnly){
           if(v.ativo&&p){
-            const queued=queue.some(r=>r.op.tipo==='devolver'&&r.op.protocoloId===p.id);
-            const button=keyButton(queued?'Devolução aguardando sincronização':'Registrar devolução',()=>{if(confirm('Confirma que a chave voltou à Permanência?'))return keyEnqueue('devolver',{protocoloId:p.id});},false);button.disabled=queued||keyBusy;b.append(button);
+            const button=keyButton('Registrar devolução',()=>keyEnqueue('devolver',{protocoloId:p.id}),false);button.disabled=keyBusy||Boolean(keyError&&pendente);b.append(button);
           }else if(v.ativo){
-            const aguardando=queue.some(r=>r.op.tipo==='retirar'&&r.op.viaturaId===v.id);
             const inicial=v.condicao!=='Disponível';
-            if(inicial){const confirmar=keyButton('Chave na Permanência',()=>{if(confirm('Confirma que a chave está fisicamente na Permanência?'))return keyEnqueue('conferir',{viaturaId:v.id,condicao:'Disponível',obs:''});});confirmar.disabled=aguardando||keyBusy;b.append(confirmar);}
-            const btn=keyButton(aguardando?'Registro aguardando sincronização':inicial?'Informar com quem está':'Registrar retirada',()=>keyMovimento(v,inicial),false);btn.disabled=aguardando||keyBusy;b.append(btn);
+            if(inicial){const confirmar=keyButton('Chave na Permanência',()=>keyEnqueue('conferir',{viaturaId:v.id,condicao:'Disponível',obs:''}));confirmar.disabled=keyBusy||Boolean(keyError&&pendente);b.append(confirmar);}
+            const btn=keyButton(inicial?'Informar com quem está':'Registrar retirada',()=>keyMovimento(v,inicial),false);btn.disabled=keyBusy||Boolean(keyError&&pendente);b.append(btn);
           }
           const extras=document.createElement('details');extras.append(keyText('summary','Mais opções'));
           extras.append(keyButton('Editar',()=>keyCadastro(v)));
           if(v.ativo&&!p)extras.append(keyButton(v.vinculo==='outra'?'Finalizar permanência':'Inativar',async()=>{if(confirm('Inativar este cadastro preservando o histórico?'))await keyEnqueue('inativar',{viaturaId:v.id});}));
           if(!v.ativo)extras.append(keyButton('Reativar',()=>keyEnqueue('reativar',{viaturaId:v.id})));
           if(!p)extras.append(keyButton('Excluir sem histórico',async()=>{if(confirm('Excluir somente se não houver protocolo associado?'))await keyEnqueue('excluir',{viaturaId:v.id});}));
-          box.append(b,extras);
+          box.append(b);if(!pendente)box.append(extras);
         }else box.append(b);
         host.append(box);
       }
@@ -1739,7 +1796,7 @@ function clienteNuvemSIGEP_() {
   render=function(){keyOriginalRender();if(tab==='Chaves de viaturas')keyDraw();keyRefreshVisible();};
   setInterval(keyRefreshVisible,60000);
   document.addEventListener('visibilitychange',keyRefreshVisible);
-  window.addEventListener('storage',e=>{if(e.key?.startsWith(keyQueuePrefix)){keyDraw();keySchedule();}else if(e.key===KEY_FLEET_CACHE){keyFleet=keyLoadFleet();if(!keyData)keyDraw();}});
+  window.addEventListener('storage',e=>{if(e.key?.startsWith(keyQueuePrefix)){keyDraw();keySchedule();}else if(e.key===KEY_FLEET_CACHE){keyFleet=keyLoadFleet();if(!keyData)keyDraw();}else if(e.key===KEY_PANEL_CACHE){keyCached=keyLoadPanel13();if(!keyData)keyDraw();}});
   window.addEventListener('online',()=>{if(!pendingClose)void keyFlush(false)});
 
   sigepAposAssumir13=async()=>{
