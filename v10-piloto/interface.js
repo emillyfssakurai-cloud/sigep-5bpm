@@ -261,7 +261,7 @@ function finalizarIdentificacaoPreCadastro(event){
 
 // Autocompletar exclusivo da identificação dos militares do serviço.
 // Cache local de identificação; novos militares também entram na fila do catálogo compartilhado.
-const MIL_LOCAL_PREFIX=STORAGE_KEY+'-militar-local-v1-';
+const MIL_LOCAL_PREFIX=STORAGE_KEY+'-militar-local-v2-';
 const MIL_ROLES=['resp','anterior','prox'];
 let militarAtivo='';
 function milNorm(v){return String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim().replace(/\s+/g,' ');}
@@ -272,45 +272,45 @@ function milItem(p){
  if(grad&&!visitorRankChoices.includes(grad))return null;
  return {nome,mat,grad};
 }
-function milCacheKey(mat){return MIL_LOCAL_PREFIX+encodeURIComponent(milNorm(mat));}
-function milLocalRows(){
+function milCacheKey(mat,grupo='permanencia'){return MIL_LOCAL_PREFIX+grupo+'-'+encodeURIComponent(milNorm(mat));}
+function milLocalRows(grupo='permanencia'){
   const rows=[];
   try{
     for(let i=0;i<localStorage.length;i++){
-      const k=localStorage.key(i);if(!k?.startsWith(MIL_LOCAL_PREFIX))continue;
+      const k=localStorage.key(i);if(!k?.startsWith(MIL_LOCAL_PREFIX+grupo+'-'))continue;
       let p;try{p=milItem(JSON.parse(localStorage.getItem(k)||'null'))}catch(_){}
-      if(p&&k===milCacheKey(p.mat))rows.push(p);
+      if(p&&k===milCacheKey(p.mat,grupo))rows.push(p);
     }
   }catch(_){}
   const map=new Map(rows.map(x=>[milNorm(x.mat),x]));
   // A identificação confirmada no catálogo prevalece sobre a cópia antiga local.
-  if(preCadastroMilitares13)for(const x of preCadastroMilitares13())map.set(milNorm(x.mat),x);
+  if(preCadastroMilitares13)for(const x of preCadastroMilitares13(grupo))map.set(milNorm(x.mat),x);
   return [...map.values()];
 }
-function milLocalSearch(q){
+function milLocalSearch(q,grupo='permanencia'){
   q=milNorm(q);if(q.length<3)return [];
   const score=p=>[milNorm(p.nome),milNorm(p.mat)].includes(q)?0:[milNorm(p.nome),milNorm(p.mat)].some(v=>v.startsWith(q))?1:2;
-  return milLocalRows().filter(p=>milNorm(p.nome).includes(q)||milNorm(p.mat).includes(q))
+  return milLocalRows(grupo).filter(p=>milNorm(p.nome).includes(q)||milNorm(p.mat).includes(q))
     .sort((a,b)=>score(a)-score(b)||a.nome.localeCompare(b.nome,'pt-BR')).slice(0,8);
 }
-function milLocalRemember(p){
+function milLocalRemember(p,grupo='permanencia'){
   const item=milItem(p);if(!item||!item.grad)return false;
   try{
-    const key=milCacheKey(item.mat),raw=localStorage.getItem(key),old=raw?milItem(JSON.parse(raw)):null;
-    const known=milLocalRows().find(x=>milNorm(x.mat)===milNorm(item.mat));
+    const key=milCacheKey(item.mat,grupo),raw=localStorage.getItem(key),old=raw?milItem(JSON.parse(raw)):null;
+    const known=milLocalRows(grupo).find(x=>milNorm(x.mat)===milNorm(item.mat));
     if((old&&milNorm(old.nome)!==milNorm(item.nome))||(known&&milNorm(known.nome)!==milNorm(item.nome)))return false;
-    if(preCadastroRegistrar&&preCadastroRegistrar({nome:item.nome,doc:item.mat,cat:'PM',grad:item.grad},true)!==true)return false;
-    if(!raw&&milLocalRows().length>=1000)return Boolean(preCadastroRegistrar);
+    if(preCadastroRegistrar&&preCadastroRegistrar({nome:item.nome,doc:item.mat,cat:'PM',grad:item.grad,grupo},true)!==true)return false;
+    if(!raw&&milLocalRows(grupo).length>=1000)return Boolean(preCadastroRegistrar);
     const next=JSON.stringify(item);
     if(raw!==next)localStorage.setItem(key,next);
     return localStorage.getItem(key)===next;
   }catch(_){return false;}
 }
-function milAviso13(el,nome,mat,grad){
+function milAviso13(el,nome,mat,grad,grupo='permanencia'){
   if(!el)return;
   const p=milItem({nome,mat,grad});
   if(!p||!p.grad){sigepCadastroAviso13(el);return;}
-  const status=preCadastroSituacao13?.({nome:p.nome,doc:p.mat,cat:'PM'});
+  const status=preCadastroSituacao13?.({nome:p.nome,doc:p.mat,cat:'PM',grupo});
   if(status)sigepCadastroAviso13(el,status.estado,status.detalhe);
   else sigepCadastroAviso13(el);
 }
