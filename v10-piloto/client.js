@@ -308,10 +308,12 @@ function clienteNuvemSIGEP_() {
     finally{preBusy=false;preLoadPending();preNotify();if(preAgain){preAgain=false;void syncPreCatalog();}else if(prePending.size&&navigator.onLine){clearTimeout(preRetryTimer);preRetryTimer=setTimeout(()=>{preRetryTimer=null;void syncPreCatalog()},30000);}}
   }
   preCadastroBuscarLocal=preLocalSearch;
-  preCadastroAtualizarStatus=()=>{preStatus();showEntrySync();};
+  preCadastroAtualizarStatus=preStatus;
   preCadastroRegistrar=p=>{
-    requestImmediateEntrySync();
     const item=preItem(p);if(!item)return;
+    // Não repetir gravação de pré-cadastro já confirmado e inalterado.
+    const confirmed=preCatalog.rows.find(r=>r.doc===item.doc);
+    if(!prePending.has(item.doc)&&confirmed&&JSON.stringify(confirmed)===JSON.stringify(item))return;
     try{
       localStorage.setItem(prePrefix+item.doc,JSON.stringify(item));prePriorityKey=prePrefix+item.doc;
       prePending.set(item.doc,item);preError='';preNotify();void syncPreCatalog(true);
@@ -320,54 +322,6 @@ function clienteNuvemSIGEP_() {
   window.addEventListener('storage',e=>{if(e.key===null||e.key?.startsWith(prePrefix)){preLoadPending();preNotify();}});
   
   let rev=0, synced='', baseCloud=null, ready=false, busy=false, closing=false, blocked=false, pendingClose=null, remoteCandidate=null;
-
-  const entrySyncKey=STORAGE_KEY+'-entrada-nuvem-pendente';
-  let entryTicketMemory='',entryTimer=null,entrySyncRunning=false,entryMessage='';
-  function readEntryTicket(){
-    try{return localStorage.getItem(entrySyncKey)||entryTicketMemory;}catch(_){return entryTicketMemory;}
-  }
-  function showEntrySync(){
-    const el=$('entradaCloudStatus');if(el)el.textContent=readEntryTicket()?(entryMessage||'Entrada salva neste navegador; confirmação do Drive pendente.'):entryMessage;
-  }
-  function queueEntrySync(delay=0){
-    if(entryTimer!==null)clearTimeout(entryTimer);
-    entryTimer=setTimeout(()=>{entryTimer=null;void flushEntrySync()},delay);
-  }
-  function requestImmediateEntrySync(){
-    const ticket=newRecordId();
-    entryTicketMemory=ticket;
-    try{localStorage.setItem(entrySyncKey,ticket);}catch(_){}
-    entryMessage='Entrada salva no navegador. Enviando ao Drive…';showEntrySync();
-    // Start immediately, without waiting for the periodic ten-minute poll.
-    if(!entrySyncRunning)void flushEntrySync();
-  }
-  async function flushEntrySync(){
-    const ticket=readEntryTicket();if(!ticket||entrySyncRunning)return;
-    if(!navigator.onLine){entryMessage='Entrada salva no navegador. Aguardando conexão para enviar ao Drive.';showEntrySync();return;}
-    if(blocked||conflict||storageProblem){entryMessage='Envio da entrada pendente. Confira o aviso de recuperação ou armazenamento.';showEntrySync();return;}
-    if(pendingClose){queueEntrySync(30000);return;}
-    if(busy||closing){queueEntrySync(800);return;}
-    entrySyncRunning=true;let retry=0;
-    try{
-      if(!ready)await boot();
-      if(ready&&!blocked&&!conflict&&!pendingClose&&!closing&&!busy){
-        await sync();
-        if(ready&&!blocked&&!conflict&&baseCloud&&sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud))){
-          // Do not remove a more recent registration's ticket.
-          if(readEntryTicket()===ticket){
-            try{if(localStorage.getItem(entrySyncKey)===ticket)localStorage.removeItem(entrySyncKey);}catch(_){}
-            if(entryTicketMemory===ticket)entryTicketMemory='';
-          }
-          entryMessage=readEntryTicket()?'Nova entrada aguardando confirmação do Drive.':'Entrada confirmada no Drive.';
-          if(readEntryTicket())retry=0;
-        }else{entryMessage='Entrada preservada no navegador. Confirmação do Drive pendente.';retry=30000;}
-      }else{entryMessage='Entrada preservada no navegador. Confirmação do Drive pendente.';retry=30000;}
-    }catch(e){entryMessage='Entrada preservada no navegador. Nova tentativa de envio pendente.';retry=30000;}
-    finally{
-      entrySyncRunning=false;showEntrySync();
-      if(readEntryTicket()&&navigator.onLine&&!blocked&&!conflict&&!storageProblem)queueEntrySync(readEntryTicket()!==ticket?0:retry||300);
-    }
-  }
 
   const cloudIndicator=document.createElement('small');
   cloudIndicator.id='cloudIndicator';cloudIndicator.setAttribute('role','status');cloudIndicator.setAttribute('aria-live','polite');
@@ -910,9 +864,7 @@ function clienteNuvemSIGEP_() {
     if(blocked||closing||busy||conflict)return;
     if(!ready)await boot();
     if(!ready||blocked||closing||busy||conflict)return;
-    if(pendingClose)await closeCloud(true);
-    else if(readEntryTicket())await flushEntrySync();
-    else await sync();
+    if(pendingClose)await closeCloud(true);else await sync();
   }
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
