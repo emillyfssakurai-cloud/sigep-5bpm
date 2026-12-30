@@ -876,7 +876,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.6 · Ambiente de demonstração';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.6 · Ambiente de treinamento';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
