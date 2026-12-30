@@ -438,11 +438,18 @@ function backupDiarioSIGEP_() {
     const atual = lerEstado_(p[0]);
     if (!atual.snapshot) { console.log('Ainda não há serviço sincronizado.'); return; }
     const dia = Utilities.formatDate(new Date(),'America/Campo_Grande','yyyy-MM-dd');
-    const g=lerGestao_(p[1]),props=PropertiesService.getScriptProperties(),chaves=chaves13Ler_(p[0]),pre=lerPreCadastros_(p[0]),marca=atual.revision+':'+g.revision+':'+chaves.revision+':'+pre.revision;
+    const g=lerGestao_(p[1]),props=PropertiesService.getScriptProperties(),manifesto=chaves13Manifesto_(p[0]),pre=lerPreCadastros_(p[0]);
+    const chaves=manifesto||chaves13Ler_(p[0]),marca=atual.revision+':'+g.revision+':'+chaves.revision+':'+pre.revision+(manifesto?':seg2':'');
     const anterior=props.getProperty('SIGEP_BACKUP_INCREMENTAL_FILE');
-    if(props.getProperty('SIGEP_BACKUP_INCREMENTAL_REV')===marca&&anterior&&arquivo_(p[3],anterior)){console.log('Backup diário: nenhuma alteração nova.');return;}
-    const nome = 'backup-'+dia+'-r'+atual.revision+(g.revision?'-g'+g.revision:'')+'-k'+chaves.revision+'-p'+pre.revision+'.json';
-    gravarImutavel_(p[3],nome,Utilities.newBlob(JSON.stringify({...atual,gestao:g,chaves,preCadastro:pre}),'application/json',nome));
+    if(props.getProperty('SIGEP_BACKUP_INCREMENTAL_REV')===marca&&anterior&&arquivo_(p[3],anterior)&&(!manifesto||chaves13BackupDiarioPresente_(p[3],anterior,chaves.revision))){console.log('Backup diário: nenhuma alteração nova.');return;}
+    const nome = 'backup-'+dia+'-r'+atual.revision+(g.revision?'-g'+g.revision:'')+'-k'+chaves.revision+'-p'+pre.revision+(manifesto?'-seg2':'')+'.json';
+    let dados;
+    if(manifesto){
+      const completo=chaves13Ler_(p[0]);
+      const ref=chaves13BackupDiarioGravar_(p[3],nome,completo,sigepEpoch_(atual.snapshot));
+      dados={...atual,gestao:g,chaves:ref,preCadastro:pre};
+    }else dados={...atual,gestao:g,chaves,preCadastro:pre};
+    gravarImutavel_(p[3],nome,Utilities.newBlob(JSON.stringify(dados),'application/json',nome));
     props.setProperty('SIGEP_BACKUP_INCREMENTAL_REV',marca);props.setProperty('SIGEP_BACKUP_INCREMENTAL_FILE',nome);
     console.log('Backup confirmado: '+nome);
   });
@@ -1171,6 +1178,58 @@ function chaves13MesesAfetados_(b,op,r){
 function chaves13CopiarBackup_(destino,b,serviceId){
  // Formato segmentado também na cópia mensal; sem referência aos blocos da origem.
  return chaves13GravarSegmentado_(destino,b,serviceId);
+}
+// Backups diários independentes: o marcador principal só é gravado depois da validação.
+const CHAVES13_DIARIOS='Diários - chaves segmentadas';
+function chaves13BackupDiarioNome_(nome){
+ if(!/^backup-\d{4}-\d{2}-\d{2}-r\d+(?:-g\d+)?-k\d+-p\d+-seg2\.json$/.test(nome))throw Error('Identificador de backup diário inválido.');
+ return nome.slice(0,-5);
+}
+function chaves13BackupDiarioPasta_(backup,nome,criar){
+ const n=chaves13BackupDiarioNome_(nome),raiz=criar?pasta_(backup,CHAVES13_DIARIOS):pastaExistente_(backup,CHAVES13_DIARIOS);
+ return raiz?(criar?pasta_(raiz,n):pastaExistente_(raiz,n)):null;
+}
+function chaves13BackupRef_(b,nome){
+ return {version:2,formato:'segmentado',revision:b.revision,pasta:chaves13BackupDiarioNome_(nome),viaturas:b.viaturas.length,protocolos:b.protocolos.length,auditoria:b.auditoria.length};
+}
+function chaves13BackupDiarioLer_(backup,nome,ref){
+ const dir=chaves13BackupDiarioPasta_(backup,nome,false);
+ if(!dir||!chaves13Manifesto_(dir))throw Error('Backup segmentado incompleto.');
+ const b=chaves13Ler_(dir),esperado=chaves13BackupRef_(b,nome);
+ if(!ref||Object.keys(esperado).some(k=>ref[k]!==esperado[k]))throw Error('Backup segmentado divergente.');
+ return b;
+}
+function chaves13BackupDiarioPresente_(backup,nome,revision){
+ try{
+  const f=arquivo_(backup,nome);if(!f)return false;
+  const ref=JSON.parse(f.getBlob().getDataAsString('UTF-8')).chaves;
+  const dir=chaves13BackupDiarioPasta_(backup,nome,false),m=dir&&chaves13Manifesto_(dir);
+  return Boolean(ref?.formato==='segmentado'&&ref.pasta===chaves13BackupDiarioNome_(nome)&&ref.revision===revision&&m?.revision===revision);
+ }catch(_){return false;}
+}
+function chaves13BackupDiarioGravar_(backup,nome,b,serviceId){
+ const dir=chaves13BackupDiarioPasta_(backup,nome,true),ref=chaves13BackupRef_(b,nome);
+ let existente=null;
+ try{existente=chaves13BackupDiarioLer_(backup,nome,ref);}catch(_){}
+ if(!existente||JSON.stringify(existente)!==JSON.stringify(b)){
+  chaves13CopiarBackup_(dir,b,serviceId);
+ }
+ const copia=chaves13BackupDiarioLer_(backup,nome,ref);
+ if(JSON.stringify(copia)!==JSON.stringify(b))throw Error('A conferência do backup de chaves falhou.');
+ return ref;
+}
+function conferirBackupChavesSIGEP13(nome){
+ verificarConta_(true);
+ return exclusivo_(()=>{
+  if(!/^backup-\d{4}-\d{2}-\d{2}-r\d+(?:-g\d+)?(?:-k\d+-p\d+)?(?:-seg2)?\.json$/.test(String(nome||'')))throw Error('Informe o nome exato do backup diário.');
+  const backup=pastas_()[3],f=arquivo_(backup,nome);
+  if(!f)throw Error('Backup diário não localizado.');
+  const ref=JSON.parse(f.getBlob().getDataAsString('UTF-8')).chaves;
+  if(!ref)throw Error('Este backup não contém controle de chaves.');
+  const b=ref.formato==='segmentado'?chaves13BackupDiarioLer_(backup,nome,ref):chaves13Validar_(ref);
+  const resultado={nome,revision:b.revision,viaturas:b.viaturas.length,movimentacoes:b.protocolos.length,retiradas:b.protocolos.filter(p=>!p.devolucao).length,auditoria:b.auditoria.length,conferido:true};
+  console.log(JSON.stringify(resultado));return resultado;
+ });
 }
 function chaves13Ordem_(a,b){return String(b.em).localeCompare(String(a.em))||b.id.localeCompare(a.id);}
 function chaves13Linhas_(p){
