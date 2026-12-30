@@ -1510,7 +1510,9 @@ function envioStatus13_(month,id){
   if(['assinatura_declarada_conferida','simulado'].includes(old.status)){
    try{const conf=conferirAnexoEnvio13_(a.folder,id,old);anexo={nome:nomePdf13_(a.entry).replace(/\.pdf$/,' - ASSINADO.pdf'),sha256:conf.sha256,tamanho:conf.tamanho};}catch(e){erroAnexo=e.message;}
   }
-  return {...old,...resumo,modo:'homologacao',anexo,erroAnexo,podeSimular:old.status==='assinatura_declarada_conferida'&&Boolean(anexo)};
+  // Após a simulação, exibir a mensagem registrada, não um resumo recalculado por versão posterior.
+  const mensagem=old.status==='simulado'&&typeof old.corpo==='string'&&typeof old.assunto==='string'?{destinatario:old.destino,remetente:old.remetente,assunto:old.assunto,corpo:old.corpo}:resumo;
+  return {...old,...mensagem,modo:'homologacao',anexo,erroAnexo,podeSimular:old.status==='assinatura_declarada_conferida'&&Boolean(anexo)};
  });
 }
 function anexarAssinado13_(month,id,base64,confirmacao){
