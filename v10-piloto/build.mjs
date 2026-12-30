@@ -16,6 +16,7 @@ if(gateway&&(!/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?$/i.test(gateway)))throw Error(
 const occurrences=(html.match(/connect-src 'none'/g)||[]).length;
 if(occurrences!==2)throw Error('Políticas de conexão inesperadas');
 html=html.replaceAll("connect-src 'none'","connect-src "+(gateway||"'self'"))
+ .replace('<meta name="referrer" content="no-referrer">','<meta name="referrer" content="same-origin">')
  .replace("STORAGE_KEY='sigep-5bpm-rascunho-v1'","STORAGE_KEY='sigep-v13-homologacao-v1'")
  .replace('Verifique e registre as pendências antes de encerrar.','Para cada item em aberto, atualize o registro de origem ou informe a providência ao substituto.')
  .replace('O serviço será guardado no histórico deste navegador.','O serviço será guardado na nuvem de teste após confirmação.')
@@ -26,6 +27,7 @@ html=html.replaceAll("connect-src 'none'","connect-src "+(gateway||"'self'"))
 const oldDraft=/<div class="panel autosave"><h3[^>]*>Rascunho do serviço<\/h3><div id="saveState" role="status"><\/div><p class="muted"[^>]*>[^<]*<\/p><\/div>/;
 if(!oldDraft.test(html))throw Error('Quadro de rascunho original não localizado');
 html=html.replace(oldDraft,'<div id="saveState" role="status" hidden></div>');
+if(!html.includes('<meta name="referrer" content="same-origin">')||html.includes('<meta name="referrer" content="no-referrer">'))throw Error('Política de origem incompatível com login e sincronização');
 const client=readFileSync(join(dir,'client.js'),'utf8');
 if(!html.includes("STORAGE_KEY='sigep-v13-homologacao-v1'")||!html.endsWith('</body></html>')||/<\/script/i.test(client))throw Error('Modelo ou cliente inesperado');
 html=html.replace('</body></html>',()=>'<script>const SIGEP_GATEWAY='+JSON.stringify(gateway)+';\n'+client+'</'+'script></body></html>');
