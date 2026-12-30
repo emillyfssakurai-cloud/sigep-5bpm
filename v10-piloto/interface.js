@@ -170,8 +170,31 @@ function milLocalRemember(p){
 }
 function milCampo(label,k){
   const id='f-'+k;
-  return '<div class="field" style="position:relative" onfocusout="milSair(event,\''+k+'\')"><label for="'+id+'">'+esc(label)+'</label><input id="'+id+'" autocomplete="off" type="text" value="'+esc(s[k])+'" aria-controls="milSug-'+k+'" aria-expanded="false" onfocus="milSugerir(\''+k+'\')" oninput="set(\''+k+'\',this.value);milSugerir(\''+k+'\',event)" oncompositionend="milSugerir(\''+k+'\')" onkeydown="milTecla(event,\''+k+'\')"><div id="milSug-'+k+'" hidden style="position:absolute;top:100%;left:0;right:0;z-index:30;max-height:260px;overflow:auto;background:#fff;border:1px solid #cbd5df;border-radius:6px;box-shadow:0 6px 14px #0002;padding:5px" aria-live="polite"></div></div>';
+  return '<div class="field" style="position:relative" onfocusout="milSair(event,\''+k+'\')"><label for="'+id+'">'+esc(label)+'</label><input id="'+id+'" autocomplete="off" type="text" value="'+esc(s[k])+'" aria-controls="milSug-'+k+'" aria-expanded="false" onfocus="milSugerir(\''+k+'\')" oninput="milEditar(\''+k+'\',this.value,event)" oncompositionend="milEditar(\''+k+'\',this.value,event)" onkeydown="milTecla(event,\''+k+'\')"><div id="milSug-'+k+'" hidden style="position:absolute;top:100%;left:0;right:0;z-index:30;max-height:260px;overflow:auto;background:#fff;border:1px solid #cbd5df;border-radius:6px;box-shadow:0 6px 14px #0002;padding:5px" aria-live="polite"></div></div>';
 }
+// Correspondência exata: não escolher automaticamente entre homônimos.
+function milExactName(name){
+  const q=milNorm(name);if(q.length<3)return null;
+  const rows=milLocalRows().filter(p=>milNorm(p.nome)===q);
+  return rows.length===1?rows[0]:null;
+}
+function milEditar(k,value,event){
+  const g=milGroup(k);
+  if(!MIL_ROLES.includes(g))return;
+  const isName=k===g,matKey=g+'Mat',previous=isName?milExactName(s[g]):null;
+  s[k]=value;
+  if(isName&&!event?.isComposing){
+    const match=milExactName(value);
+    const current=String(s[matKey]||'').trim();
+    if(previous&&milNorm(current)===milNorm(previous.mat)&&milNorm(previous.nome)!==milNorm(value))s[matKey]='';
+    // Não substituir uma matrícula diferente informada manualmente.
+    if(match&&(!String(s[matKey]||'').trim()||milNorm(s[matKey])===milNorm(match.mat)))s[matKey]=match.mat;
+    const el=$('f-'+matKey);if(el)el.value=s[matKey]||'';
+    if(match&&milNorm(s[matKey])===milNorm(match.mat)){save();milOcultar(k);return;}
+  }
+  save();milSugerir(k,event);
+}
+
 function milOcultar(k){
   const host=$('milSug-'+k),input=$('f-'+k);
   if(host){host.hidden=true;host.replaceChildren();}
