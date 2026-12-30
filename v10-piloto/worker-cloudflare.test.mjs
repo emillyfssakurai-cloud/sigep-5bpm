@@ -6,7 +6,7 @@ import {issueSession,hasSession,sessionInfo,renewalCookie} from './auth-session.
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const origin='https://sigep-5bpm-v13.bpmcoxim.workers.dev';
 // Valores exclusivamente sintéticos de teste, não usar na implantação.
-const env={SIGEP_ACCESS_PASSWORD:'senha-ficticia-exclusiva-teste',SIGEP_SESSION_SECRET:'a'.repeat(64),SIGEP_LOGIN_LIMIT:{limit:async()=>({success:true})},ASSETS:{fetch:async()=>new Response('interface de teste')}};
+const env={SIGEP_ACCESS_PASSWORD:'senha-ficticia-exclusiva-teste',SIGEP_SESSION_SECRET:'a'.repeat(64),ASSETS:{fetch:async()=>new Response('interface de teste')}};
 const req=(path,opts={})=>new Request(origin+path,opts);
 const login=(password=env.SIGEP_ACCESS_PASSWORD,opts={})=>req('/entrar',{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded',...opts.headers},body:new URLSearchParams({password,...(opts.remember===false?{}:{remember:'1'})}).toString()});
 const api=(cookie,body={method:'lerNuvem',args:[]},extra={})=>req('/api/sigep',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie||'',...extra},body:JSON.stringify(body)});
@@ -22,12 +22,12 @@ test('login exibe formulário e nunca o segredo',async()=>{
   const html=await r.text();assert.match(html,/type="password"/);assert.ok(!html.includes(env.SIGEP_ACCESS_PASSWORD));
   assert.equal(r.headers.get('Cache-Control'),'no-store');
   assert.match(html,/<details[^>]*><summary[^>]*>Dica da senha<\/summary><p>Dica: 190190<\/p><\/details>/);
-  assert.ok(!html.includes('7 dias')&&html.includes('name="remember"'));
+  assert.ok(!html.includes('7 dias')&&html.includes('name="remember" value="1" checked'));
 });
-test('senha incorreta, origem inválida e limite de tentativas',async()=>{
-  assert.equal((await worker.fetch(login('senha-errada'),env)).status,401);
+test('senha incorreta sem bloqueio por quantidade de tentativas e origem inválida',async()=>{
+  for(let i=0;i<20;i++)assert.equal((await worker.fetch(login('senha-errada'),env)).status,401);
+  assert.equal((await worker.fetch(login(),env)).status,303);
   assert.equal((await worker.fetch(login(env.SIGEP_ACCESS_PASSWORD,{headers:{Origin:'https://example.test'}}),env)).status,403);
-  assert.equal((await worker.fetch(login(),{...env,SIGEP_LOGIN_LIMIT:{limit:async()=>({success:false})}})).status,429);
 });
 test('senha correta: sessão segura e acesso autenticado',async()=>{
   const r=await worker.fetch(login(),env);assert.equal(r.status,303);
@@ -74,6 +74,9 @@ test('opção de manter acesso salvo respeita escolha, inclusive na renovação'
   assert.equal((await worker.fetch(req('/',{headers:{Cookie:cookie}}),env)).headers.get('Set-Cookie'),null);
   assert.equal(await renewalCookie(req('/',{headers:{Cookie:cookie}}),env,origin),null);
   const now=Date.now(),persistent=(await issueSession(env,origin,true,now)).split(';')[0];
+  const temporary=(await issueSession(env,origin,false,now)).split(';')[0];
+  const tempRenewed=await renewalCookie(req('/',{headers:{Cookie:temporary}}),env,origin,now+31*86400000);
+  assert.ok(tempRenewed);assert.doesNotMatch(tempRenewed,/Max-Age=/);
   const renewed=await renewalCookie(req('/',{headers:{Cookie:persistent}}),env,origin,now+380*86400000);
   assert.match(renewed,/Max-Age=34560000/);
   const changed=persistent.replace(/\.1\./,'.0.');
