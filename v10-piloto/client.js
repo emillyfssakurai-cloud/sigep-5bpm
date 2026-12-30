@@ -206,7 +206,10 @@ function clienteNuvemSIGEP_() {
   function preItem(p){
     if(!p||typeof p!=='object')return null;
     const nome=String(p.nome||'').trim().replace(/\s+/g,' '),doc=preNorm(p.doc),cat=String(p.cat||''),grad=cat==='PM'?String(p.grad||'').trim():'';
-    if(nome.length>100||! /^(TESTE|EXEMPLO)\s+[\p{L}0-9 -]{1,80}$/iu.test(nome)||!/^(TESTE|EXEMPLO)-[A-Z0-9-]{1,32}$/.test(doc)||!['V','PS','PM'].includes(cat))return null;
+    const nomeSimulado=/^[\p{L}][\p{L} .'’-]{1,99}$/u.test(nome)&&/\p{L}/u.test(nome.slice(1));
+    const idSimulado=/^\d{3}$/.test(doc)&&doc!=='000';
+    const legado=/^(TESTE|EXEMPLO)\s+[\p{L}0-9 -]{1,80}$/iu.test(nome)&&/^(TESTE|EXEMPLO)-[A-Z0-9-]{1,32}$/.test(doc);
+    if(nome.length>100||!(nomeSimulado&&idSimulado||legado)||!['V','PS','PM'].includes(cat))return null;
     if(cat==='PM'&&!/^(Cel|Ten Cel|TC|Maj|Cap|1º Ten|2º Ten|Asp Of|Asp|Cad|Subten|1º Sgt|2º Sgt|3º Sgt|Cb|Sd|Al Sd|Al Cb|Al Sgt|Al Of) PM$/i.test(grad))return null;
     return {nome,doc,cat,grad};
   }
@@ -356,7 +359,7 @@ function clienteNuvemSIGEP_() {
   preCadastroBuscarLocal=preLocalSearch;
   preCadastroAtualizarStatus=preStatus;
   preCadastroRegistrar=(p,automatic=false)=>{
-    const item=preItem(p);if(!item){preLastDoc='';preLastName='';preError='Para o pré-cadastro, confira o formato do nome e do documento de teste.';preNotify();return;}
+    const item=preItem(p);if(!item){preLastDoc='';preLastName='';preError='Informe um nome inventado e um identificador de 001 a 999.';preNotify();return;}
     preLastDoc=item.doc;preLastName=preNorm(item.nome);
     // Documento é a chave: homônimos com documentos diferentes são pessoas distintas.
     const confirmed=preCatalog.rows.find(r=>r.doc===item.doc),pending=prePending.get(item.doc);
@@ -923,7 +926,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.9';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.10';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
