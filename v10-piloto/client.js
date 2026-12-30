@@ -566,7 +566,7 @@ function clienteNuvemSIGEP_() {
     }catch(e){
       alert('Não foi possível sair com confirmação do Drive. '+e.message+' Seus dados locais foram preservados.');
       exitSaving=false;exitButton.disabled=false;exitButton.textContent='Sair do sistema';
-      lock(Boolean(pendingClose));preSchedulePending();
+      lock(Boolean(pendingClose));preSchedulePending();scheduleClose13();
     }
   });
   document.querySelector('header').append(exitButton);
@@ -681,7 +681,7 @@ function clienteNuvemSIGEP_() {
       if(!pendingClose&&!exitSaving)await preencherNumero13();
       status(pendingClose?'Encerramento pendente: o sistema tentará novamente automaticamente. Não altere o serviço.':key(pack())===synced?'Nuvem conectada. Nenhuma alteração pendente.':'Dados locais aguardando sincronização.',key(pack())===synced&&!pendingClose?'ok':'wait');
     }catch(e){ready=false;status('Nuvem indisponível: '+e.message+' — preserve os dados locais.','err');}
-    finally{busy=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}}
+    finally{busy=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;scheduleClose13();}}
   }
   async function sync(){
     if(!ready||busy||closing||blocked||pendingClose||conflict||!baseCloud)return;
@@ -722,9 +722,34 @@ function clienteNuvemSIGEP_() {
     finally{busy=false;}
   }
   const toBase64=blob=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('Falha na leitura do Word'));r.readAsDataURL(blob);});
+  const CLOSE_SEND_DELAY13=30000;
+  let closeTimer13=null,closeRetryBusy13=false;
+  function closeDue13(p,now=Date.now()){
+    // Encerramentos pendentes das versões anteriores não possuem prazo.
+    return Number.isSafeInteger(p?.dueAt)&&p.dueAt>now?p.dueAt-now:0;
+  }
+  function scheduleClose13(retry=false){
+    clearTimeout(closeTimer13);closeTimer13=null;
+    if(!pendingClose||sessaoRevogada13||!navigator.onLine||exitSaving||closeRetryBusy13)return;
+    const delay=closeDue13(pendingClose);
+    closeTimer13=setTimeout(async()=>{
+      closeTimer13=null;
+      if(closeRetryBusy13||!pendingClose||sessaoRevogada13)return;
+      closeRetryBusy13=true;
+      try{
+        if(!navigator.onLine||exitSaving||closing||busy||keyBusy||blocked||conflict)return;
+        if(!ready)await boot();
+        if(pendingClose&&ready&&!busy&&!blocked&&!conflict&&!exitSaving)await closeCloud(true);
+      }finally{closeRetryBusy13=false;scheduleClose13(true);}
+    },delay|| (retry?30000:0));
+  }
   async function closeCloud(automatic=false){
     const quiet=automatic===true;
     const warn=message=>{if(quiet)status(message,'err');else alert(message);};
+    if(pendingClose&&closeDue13(pendingClose)>0){
+      status('Encerramento salvo neste navegador. Envio automático ao Drive após 30 segundos.','wait');
+      scheduleClose13();return;
+    }
     if(!pendingClose&&lerEntrega13()){retomarEntrega13();return warn('Conclua a ciência da Parte Diária anterior antes de encerrar outro serviço.');}
     if(busy||closing||keyBusy)return warn('Aguarde a operação de salvamento atual terminar.');
     if(keyQueue().length&&!await keyFlush(true))return warn('Confirme as operações de chaves antes de encerrar: '+keyError);
@@ -745,11 +770,24 @@ function clienteNuvemSIGEP_() {
     if(pendingClose&&pendingClose.key!==key(x))return warn('Os dados do encerramento pendente foram alterados. O rascunho foi preservado. Confira o conflito antes de continuar.');
     if(quiet&&!pendingClose)return;
     const draftNotice=draftPending()?'Há cadastros de pessoas ou documentos ainda não registrados. Esses rascunhos não entrarão na Parte Diária. ':'';
-    if(!pendingClose&&!confirm(draftNotice+'Encerrar este serviço? A Parte Diária será arquivada e o PDF será gerado automaticamente.'))return;
+    if(!pendingClose&&!confirm(draftNotice+'Encerrar este serviço? O encerramento será salvo neste navegador e enviado ao Drive após 30 segundos. O PDF será gerado após a confirmação do arquivamento.'))return;
     if(!persist())return warn('Falha no armazenamento local. O formulário foi mantido.');
+    if(!pendingClose){
+      const now=Date.now(),closedAt=new Date(now).toISOString();
+      const staged={id:crypto.randomUUID(),closedAt,key:key(x),revision:rev,month:(x.state.ini||closedAt).slice(0,7),dueAt:now+CLOSE_SEND_DELAY13};
+      try{
+        put(PENDING,staged);
+        const saved=get(PENDING);
+        if(!saved||!sigepEqual_(saved,staged))throw Error('Registro local não confirmado.');
+        pendingClose=saved;
+      }catch(e){return warn('Não foi possível salvar o encerramento no navegador. '+e.message);}
+      lock(true);$('app').inert=true;$('nav').inert=true;
+      status('Encerramento salvo neste navegador. Envio automático ao Drive após 30 segundos.','wait');
+      scheduleClose13();return;
+    }
+    if(!navigator.onLine){status('Encerramento salvo neste navegador. Aguardando conexão para enviar ao Drive.','wait');return;}
     closing=true;lock(true);status('Arquivando serviço no Drive para gerar o PDF…');
     try{
-      if(!pendingClose){pendingClose={id:crypto.randomUUID(),closedAt:new Date().toISOString(),key:key(x),revision:rev,month:(x.state.ini||new Date().toISOString()).slice(0,7)};put(PENDING,pendingClose);}
       const entry={id:pendingClose.id,closedAt:pendingClose.closedAt,state:copy(x.state)};
       const next={version:1,archiveVersion:2,serviceId:entry.id,state:PassagemSIGEP.proximo(x.state),drafts:{Pessoas:null,Documentos:null},tab:'Histórico',savedAt:pendingClose.closedAt,history:[entry]};
       const name=fileName(x.state)+'.docx',word=await toBase64(makeDoc(x.state));
@@ -763,7 +801,7 @@ function clienteNuvemSIGEP_() {
       try{await preencherNumero13();}catch(e){status('Próximo número ainda não confirmado: '+e.message,'err');}
       status('Serviço encerrado e arquivado no Drive do BPM.','ok');$('feedback').textContent='Serviço arquivado. Gerando a Parte Diária em PDF.';
     }catch(e){if(String(e.message).includes('CHAVES_ATUALIZADAS13')){localStorage.removeItem(PENDING);pendingClose=null;status('Chaves atualizadas por outra sessão. Tente encerrar novamente para atualizar o resumo.','err');if(!quiet)alert('Chaves atualizadas por outra sessão. Tente encerrar novamente para atualizar o resumo.');return;}ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
-    finally{closing=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}else retomarEntrega13();}
+    finally{closing=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;scheduleClose13(true);}else{scheduleClose13();retomarEntrega13();}}
   }
 
 
@@ -1486,14 +1524,14 @@ function clienteNuvemSIGEP_() {
 
   const keyOriginalRender=render;
   function keyRefreshVisible(){
-    if(!sessaoRevogada13&&!document.hidden&&!keyBusy&&!exitSaving&&!closing&&navigator.onLine&&(!keyData||Date.now()-keyRefreshedAt>=60000))void keyFlush(false);
+    if(!sessaoRevogada13&&!document.hidden&&!keyBusy&&!exitSaving&&!closing&&!pendingClose&&navigator.onLine&&(!keyData||Date.now()-keyRefreshedAt>=60000))void keyFlush(false);
   }
   window.addEventListener('offline',()=>{keyDraw();});
   render=function(){keyOriginalRender();if(tab==='Chaves de viaturas')keyDraw();keyRefreshVisible();};
   setInterval(keyRefreshVisible,60000);
   document.addEventListener('visibilitychange',keyRefreshVisible);
   window.addEventListener('storage',e=>{if(e.key?.startsWith(keyQueuePrefix)){keyDraw();keySchedule();}else if(e.key===KEY_FLEET_CACHE){keyFleet=keyLoadFleet();if(!keyData)keyDraw();}});
-  window.addEventListener('online',()=>{void keyFlush(false)});
+  window.addEventListener('online',()=>{if(!pendingClose)void keyFlush(false)});
 
   sigepAposAssumir13=async()=>{
     try{await preencherNumero13();if(ready&&!busy&&!closing&&!blocked)await sync();}
@@ -1510,7 +1548,7 @@ function clienteNuvemSIGEP_() {
     if(blocked||closing||busy||conflict)return;
     if(!ready)await boot();
     if(!ready||blocked||closing||busy||conflict)return;
-    if(pendingClose)await closeCloud(true);else{retomarEntrega13();await sync();}
+    if(pendingClose){scheduleClose13();}else{retomarEntrega13();await sync();}
   }
   // A consulta do catálogo é independente do salvamento do turno (10 min).
   function preRefreshVisible(){
@@ -1520,7 +1558,8 @@ function clienteNuvemSIGEP_() {
   document.addEventListener('visibilitychange',preRefreshVisible);
   window.addEventListener('offline',preStatus);
   setInterval(autoSync,10 * 60 * 1000);
-  window.addEventListener('online',autoSync);
+  window.addEventListener('online',()=>{void autoSync();scheduleClose13();});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&pendingClose)scheduleClose13();});
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
   document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 13.3.0 — homologação';
   autoSync();keySchedule();keyRefreshVisible();
