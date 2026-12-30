@@ -933,7 +933,9 @@ function lerPreCadastros_(p){
   if(x.version!==1||!Array.isArray(x.rows)||x.rows.length>5000)throw Error('Banco de pré-cadastros incompatível. Preserve o arquivo.');
   if(x.revision===undefined)x.revision=0;
   if(!Number.isSafeInteger(x.revision)||x.revision<0)throw Error('Revisão do pré-cadastro inválida.');
-  return x;
+  const rows=x.rows.map(preCadastroDemo_);
+  if(new Set(rows.map(r=>r.doc)).size!==rows.length)throw Error('Documentos duplicados no catálogo. Preserve o arquivo para conferência.');
+  return {...x,rows:rows.map((row,i)=>({...x.rows[i],...row}))};
 }
 function salvarPreCadastro_(x){
   verificarConta_(false);
