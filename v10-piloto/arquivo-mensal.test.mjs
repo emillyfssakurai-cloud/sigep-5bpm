@@ -19,7 +19,7 @@ function testarArquivoMensal(source){
   }
   const root=folder('TESTE SIGEP 10'),props=new Map([['SIGEP_TEST_FOLDER_ID',root.getId()],['SIGEP_OWNER_EMAIL','teste@example.invalid']]);
   const env={CacheService:{getScriptCache:()=>cache},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},Session:{getEffectiveUser:()=>({getEmail:()=>'teste@example.invalid'}),getActiveUser:()=>({getEmail:()=>'teste@example.invalid'})},DriveApp:{getFolderById:id=>folders.get(id),continueFileIterator:token=>iter(continuations.get(token)||[])},LockService:{getScriptLock:()=>({waitLock:()=>{if(locked)throw Error('lock ocupado');locked=true},releaseLock:()=>{locked=false}})},Utilities:{newBlob:blob,base64Decode:s=>s.split(',').map(Number),base64Encode:x=>JSON.stringify(x),computeDigest:(_a,b)=>b,DigestAlgorithm:{SHA_256:'simulado'},formatDate:()=>calendarDay,getUuid:()=>String(++seq)},ScriptApp:{getProjectTriggers:()=>triggers.slice(),deleteTrigger:t=>{const i=triggers.indexOf(t);if(i>=0)triggers.splice(i,1)},WeekDay:{SUNDAY:'SUNDAY'},newTrigger:name=>{const item={getHandlerFunction:()=>name};const b={timeBased:()=>b,everyDays:n=>{item.days=n;return b},atHour:h=>{item.hour=h;return b},inTimezone:z=>{item.zone=z;return b},onWeekDay:d=>{item.weekday=d;return b},create:()=>{triggers.push(item);return item}};return b}},console:{log:()=>{}}};
-  const api=new Function(...Object.keys(env),source+'\nreturn {configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_,listarRecentes_,reconstruirRecentesSIGEP,limparCacheHistoricoSIGEP,consultarCacheHistorico_,mesclarNuvem_,gerirHistorico_,listarLixeira_,lerGestao_,pastaGestao_,backupMensalSIGEP_,limpezaSIGEP_,ativarBackupsSIGEP12,sigepNormalize_};')(...Object.values(env));
+  const api=new Function(...Object.keys(env),source+'\nreturn {configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_,listarRecentes_,reconstruirRecentesSIGEP,limparCacheHistoricoSIGEP,consultarCacheHistorico_,mesclarNuvem_,gerirHistorico_,listarLixeira_,lerGestao_,pastaGestao_,backupMensalSIGEP_,limpezaSIGEP_,ativarBackupsSIGEP12,sigepNormalize_,salvarPreCadastro_,buscarPreCadastro_,lerPreCadastros_};')(...Object.values(env));
   api.configurarSIGEP();const p=api.pastas_();
   const state=(date,num,resp='Militar Fictício')=>({ini:date,fim:date,num:String(num),turno:'1',resp,respGrad:'Sd PM',respMat:'000'+num,people:[],docs:[],rot:[],observacao:'FICTÍCIO'});
   const entry=(date,num,resp)=>({id:'teste-id-'+num,closedAt:date+'T21:00:00Z',state:state(date,num,resp)});
@@ -229,6 +229,20 @@ function testarArquivoMensal(source){
     api.backupDiarioSIGEP_();const before=props.get('SIGEP_BACKUP_INCREMENTAL_FILE');api.backupDiarioSIGEP_();
     assert(before&&before===props.get('SIGEP_BACKUP_INCREMENTAL_FILE')&&api.arquivo_(p[3],before),'backup incremental');
   });
+  run('Pré-cadastro fictício persiste separado, deduplica e pesquisa por nome e documento',()=>{
+    const p1={nome:'TESTE Pessoa Á',doc:'teste-001',cat:'V',grad:'',cadg:'Não guardar',placa:'Não guardar',destino:'Não guardar'};
+    api.salvarPreCadastro_(p1);api.salvarPreCadastro_(p1);
+    assert(api.buscarPreCadastro_('pessoa a').total===1,'Busca e deduplicação');
+    const row=api.buscarPreCadastro_('TESTE-001').rows[0];
+    assert(row.doc==='TESTE-001'&&!('cadg'in row)&&!('placa'in row)&&!('destino'in row),'Dados operacionais não podem ser copiados');
+    api.salvarPreCadastro_({...p1,cat:'PS'});
+    assert(api.buscarPreCadastro_('TESTE-001').rows[0].cat==='PS','Categoria não atualizada');
+    let refused=false;try{api.salvarPreCadastro_({...p1,nome:'Outro Nome',doc:'12345678900'})}catch(e){refused=true}
+    assert(refused,'Identificador real aceito');
+    refused=false;try{api.salvarPreCadastro_({...p1,nome:'TESTE Outro'})}catch(e){refused=true}
+    assert(refused,'Documento de outro cadastro sobrescrito');
+    const n=api.lerNuvem_();assert(n.snapshot.state.people.length===0&&api.lerPreCadastros_(p[0]).rows.length===1,'Banco alterou serviço');
+  });
   run('Backup mensal copia arquivos originais e retomada de lote',()=>{
     calendarDay='2027-01-01';
     for(let i=0;i<12;i++)api.backupMensalSIGEP_();
@@ -237,6 +251,7 @@ function testarArquivoMensal(source){
     assert(manifest.complete&&manifest.copied>0,'backup mensal não concluído');
     const historyFolder=month.getFoldersByName('02 – Histórico de serviços encerrados').next(),nov=api.pastaMes_(historyFolder,'2026-11',false);
     assert(api.arquivo_(nov,a.id+'.json')&&api.arquivo_(historyFolder,'gestao.json'),'histórico mensal não copiado');
+    const estado=month.getFoldersByName('01 – Serviço em andamento').next();assert(api.arquivo_(estado,'pre-cadastros-ficticios.json'),'pré-cadastros não copiados');
   });
   run('Limpeza remove somente cópias vencidas, preserva originais e a última diária',()=>{
     const old=p[3].createFile('backup-2020-01-01-r1.json','{}','application/json');old.setMockDate(new Date(Date.now()-60*86400000));
