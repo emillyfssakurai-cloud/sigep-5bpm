@@ -137,7 +137,7 @@ function moduloPassagemSIGEP_() {
     const anteriores = recebidas(s);
     if (tab === 'Checkout') {
       const host = $('conferencia');
-      const issues = validarBase();
+      const issues = validate();
       const fields = [
         ['Responsável', militaryIdentity(s.respGrad,s.resp,s.respMat)],
         ['Turno', shiftLabel(s)], ['Horário', shiftRange(s)],
@@ -145,8 +145,9 @@ function moduloPassagemSIGEP_() {
       ];
       host.innerHTML = '<div class="scroll"><table><thead><tr><th scope="col">Item</th><th scope="col">Informação do turno</th></tr></thead><tbody>'
         +fields.map(([label,value])=>'<tr><td>'+esc(label)+'</td><td>'+esc(String(value))+'</td></tr>').join('')
-        +issues.map(label=>'<tr><td>'+esc(label)+'</td><td>A conferir</td></tr>').join('')
+        +issues.map(label=>'<tr style="color:#a52222"><td>'+esc(label)+'</td><td style="font-weight:600">Não preenchido / a conferir</td></tr>').join('')
         +'</tbody></table></div>';
+      const notice=document.createElement('p');notice.style.cssText='font-size:13px;color:'+(issues.length?'#a52222':'#19753b');notice.textContent=issues.length?issues.length+' item(ns) a conferir. Os avisos não impedem gerar o PDF nem encerrar o serviço.':'Nenhum campo pendente na conferência.';host.prepend(notice);
       const lista = itens(s);
       if (lista.length || anteriores.length) host.append(painel(lista, anteriores));
     }
@@ -766,15 +767,16 @@ function clienteNuvemSIGEP_() {
       }catch(e){return warn('Não foi possível confirmar as chaves: '+e.message);}
     }
     const x=pack();
-    if(!pendingClose){const erros=validate();if(erros.length)return warn('Confira antes de encerrar: '+erros.join('; '));}
     if(pendingClose&&pendingClose.key!==key(x))return warn('Os dados do encerramento pendente foram alterados. O rascunho foi preservado. Confira o conflito antes de continuar.');
     if(quiet&&!pendingClose)return;
-    const draftNotice=draftPending()?'Há cadastros de pessoas ou documentos ainda não registrados. Esses rascunhos não entrarão na Parte Diária. ':'';
+    const draftNotice=draftPending()?'Há rascunhos ainda não registrados. Eles serão preservados separadamente e não entrarão na Parte Diária. ':'';
     if(!pendingClose&&!confirm(draftNotice+'Encerrar este serviço? O encerramento será salvo neste navegador e enviado ao Drive após 30 segundos. O PDF será gerado após a confirmação do arquivamento.'))return;
     if(!persist())return warn('Falha no armazenamento local. O formulário foi mantido.');
     if(!pendingClose){
       const now=Date.now(),closedAt=new Date(now).toISOString();
       const staged={id:crypto.randomUUID(),closedAt,key:key(x),revision:rev,month:(x.state.ini||closedAt).slice(0,7),dueAt:now+CLOSE_SEND_DELAY13};
+      // Cópia independente dos rascunhos não registrados, inclusive após a troca de turno.
+      if(x.drafts?.Pessoas||x.drafts?.Documentos){try{put(STORAGE_KEY+'-rascunhos-encerramento-'+staged.id,{closedAt,drafts:copy(x.drafts)});}catch(e){return warn('Não foi possível preservar os rascunhos locais. '+e.message);}}
       try{
         put(PENDING,staged);
         const saved=get(PENDING);
@@ -789,6 +791,7 @@ function clienteNuvemSIGEP_() {
     closing=true;lock(true);status('Arquivando serviço no Drive para gerar o PDF…');
     try{
       const entry={id:pendingClose.id,closedAt:pendingClose.closedAt,state:copy(x.state)};
+      if(x.drafts?.Pessoas||x.drafts?.Documentos)entry.rascunhosNaoRegistrados=copy(x.drafts);
       const next={version:1,archiveVersion:2,serviceId:entry.id,state:PassagemSIGEP.proximo(x.state),drafts:{Pessoas:null,Documentos:null},tab:'Histórico',savedAt:pendingClose.closedAt,history:[entry]};
       const name=fileName(x.state)+'.docx',word=await toBase64(makeDoc(x.state));
       await rpc('encerrarNuvem',next,rev,entry.id,name,word);
