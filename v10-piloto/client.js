@@ -770,7 +770,7 @@ function clienteNuvemSIGEP_() {
       dialog.append(text('h2','Retificar Parte Diária'),text('p','Edite somente as informações que precisam de correção. A Parte Diária original será preservada no Drive.'));
       const ident=grid(section('Identificação'));
       for(const [k,label,type,options] of [
-        ['num','Número da Parte Diária'],['turno','Turno','text',[['','Selecione'],['1','1º turno'],['2','2º turno']]],
+        ['num','Número da Parte Diária'],['turno','Turno','text',[['','Selecione'],['1','1º turno'],['2','2º turno'],['24','24 horas']]],
         ['ini','Data inicial','date'],['hi','Hora inicial','time'],['fim','Data final','date'],['hf','Hora final','time'],
         ['respGrad','Graduação do responsável'],['resp','Responsável'],['respMat','Matrícula do responsável'],
         ['anteriorGrad','Graduação do militar anterior'],['anterior','Militar anterior'],['anteriorMat','Matrícula do militar anterior'],
