@@ -597,6 +597,16 @@ function clienteNuvemSIGEP_() {
     if(keyQueue().length&&!await keyFlush(true))return warn('Confirme as operações de chaves antes de encerrar: '+keyError);
     if(!ready||blocked||conflict)return warn('A nuvem precisa estar conectada antes de encerrar. Os dados foram mantidos.');
     if(!pendingClose){await sync();if(!ready||blocked||conflict||!baseCloud||!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud)))return warn('Aguarde a confirmação das alterações mais recentes antes de encerrar.');}
+    if(!pendingClose){
+      try{
+        const fresh=await keyRefresh();
+        if(fresh.serviceId!==localServiceId||s.chavesConferencia?.revision!==fresh.revision)return warn('Confira as chaves na aba Checkout antes de encerrar.');
+        s.chavesResumo=copy(fresh.resumo);s.chavesRevision=fresh.revision;
+        if(!save())return warn('Não foi possível salvar o resumo das chaves.');
+        const confirmed=await sync();
+        if(confirmed===false||!ready||blocked||conflict||pendingSync||!baseCloud||!sigepEqual_(sigepContent_(pack()),sigepContent_(baseCloud)))return warn('Confirme o resumo das chaves antes de encerrar.');
+      }catch(e){return warn('Não foi possível confirmar as chaves: '+e.message);}
+    }
     const x=pack();
     if(!pendingClose){const erros=validate();if(erros.length)return warn('Confira antes de encerrar: '+erros.join('; '));}
     if(pendingClose&&pendingClose.key!==key(x))return warn('Os dados do encerramento pendente foram alterados. O rascunho foi preservado. Confira o conflito antes de continuar.');
@@ -618,7 +628,7 @@ function clienteNuvemSIGEP_() {
       apply(remote.snapshot,'Histórico');mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;
       try{await preencherNumero13();}catch(e){status('Próximo número ainda não confirmado: '+e.message,'err');}
       status('Serviço encerrado. Histórico e Word confirmados no Drive do BPM.','ok');$('feedback').textContent='Serviço arquivado. Formulário disponível para o próximo turno.';
-    }catch(e){ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
+    }catch(e){if(String(e.message).includes('CHAVES_ATUALIZADAS13')){localStorage.removeItem(PENDING);pendingClose=null;status('Chaves atualizadas por outra sessão. Refaça a conferência no Checkout.','err');if(!quiet)alert('Chaves atualizadas por outra sessão. Refaça a conferência no Checkout.');return;}ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
     finally{closing=false;lock(false);if(pendingClose){$('app').inert=true;$('nav').inert=true;}}
   }
 
@@ -1036,7 +1046,7 @@ function clienteNuvemSIGEP_() {
       await keyRefresh();keyError='';return true;
     }catch(e){keyError=String(e.message||e);return false;}
     finally{
-      keyBusy=false;keyDraw();
+      keyBusy=false;keyDraw();keyCheckoutDraw();
       if(!exitSaving&&!closing){
         // Uma tentativa rejeitada não é repetida a cada segundo.
         if(keyError){clearTimeout(keyTimer);keyTimer=setTimeout(()=>void keyFlush(false),30000);}
@@ -1180,8 +1190,54 @@ function clienteNuvemSIGEP_() {
     }
     if(id==='chaves13Busca'||id==='chaves13HistBusca'){const next=$(id);next?.focus();if(Number.isInteger(start))next?.setSelectionRange(start,start);}
   }
+
+  function keyCheckoutDraw(){
+    const host=$('conferencia');if(tab!=='Checkout'||!host)return;
+    $('chaves13Checkout')?.remove();
+    const section=document.createElement('section');section.className='panel';section.id='chaves13Checkout';
+    section.append(keyText('h3','Conferência física das chaves de viaturas'));
+    const resumo=keyData?.serviceId===localServiceId?keyData.resumo:null;
+    if(resumo){
+      section.append(keyText('p','Disponíveis no sistema: '+resumo.disponiveis+' · Pendentes de devolução: '+resumo.pendentes.length+' · Com alterações ou não conferidas: '+resumo.alteracoes.length));
+      const conf=s.chavesConferencia;
+      section.append(keyText('p',conf?.revision===keyData.revision?'Conferência registrada: '+conf.quantidade+' chaves disponíveis encontradas. '+(conf.obs||''):'Conferência ainda não confirmada para a situação atual das chaves.'));
+      for(const p of resumo.pendentes)section.append(keyText('p','Pendente: '+p.veiculo.prefixo+' — '+p.numero+'/'+p.ano));
+      for(const a of resumo.alteracoes)section.append(keyText('p','A conferir: '+a.prefixo+' — '+a.condicao+' '+(a.obs||'')));
+      section.append(keyButton('Registrar conferência física',()=>keyDialog('Conferência física das chaves',form=>{
+        form.append(keyText('p','Confira fisicamente as chaves disponíveis, as retiradas pendentes e as alterações exibidas no protocolo.'));
+        const qtd=keyField(form,'Quantidade de chaves disponíveis encontradas',String(resumo.disponiveis));qtd.type='number';qtd.min='0';qtd.step='1';
+        const obs=keyField(form,'Alterações / providências / observações',conf?.obs||'');
+        const revision=keyData.revision,serviceId=localServiceId;
+        return async()=>{
+          if(qtd.value===''||!Number.isSafeInteger(Number(qtd.value))||Number(qtd.value)<0)throw Error('Informe a quantidade conferida.');
+          const fresh=await keyRefresh();
+          if(fresh.serviceId!==serviceId||fresh.revision!==revision){keyCheckoutDraw();throw Error('As chaves foram atualizadas. Abra a conferência novamente.');}
+          if((Number(qtd.value)!==resumo.disponiveis||resumo.alteracoes.length)&&!obs.value.trim())throw Error('Informe as alterações ou providências.');
+          s.chavesConferencia={revision,quantidade:Number(qtd.value),esperadas:resumo.disponiveis,obs:obs.value.trim(),em:new Date().toISOString(),por:militaryIdentity(s.respGrad,s.resp,s.respMat)};
+          if(!save())throw Error('Conferência ainda não confirmada no navegador.');
+          keyCheckoutDraw();
+        };
+      }),false));
+    }else section.append(keyText('p','Consulte o catálogo antes de conferir.'));
+    section.append(keyButton('Atualizar situação das chaves',async()=>{await keyRefresh();keyCheckoutDraw();}));
+    host.after(section);
+  }
+  function keyReportRows(state){
+    const r=state.chavesResumo;if(!r)return [];
+    const out=[['Protocolo de chaves de viaturas','Retiradas no turno: '+r.retiradas.length+'; devoluções: '+r.devolucoes.length+'; pendentes: '+r.pendentes.length+'; disponíveis: '+r.disponiveis+'.']];
+    const stamp=x=>new Date(x).toLocaleString('pt-BR',{timeZone:'America/Campo_Grande'});
+    for(const p of r.retiradas)out.push(['Retirada — '+p.numero+'/'+p.ano+' — '+p.veiculo.prefixo+' / '+p.veiculo.placa,stamp(p.retirada.em)+' · '+p.retirada.militar.graduacao+' '+p.retirada.militar.nome+' · '+p.retirada.finalidade+' · '+(p.retirada.obs||'')]);
+    for(const p of r.devolucoes)out.push(['Devolução — '+p.numero+'/'+p.ano+' — '+p.veiculo.prefixo,stamp(p.devolucao.em)+' · '+p.devolucao.militar.graduacao+' '+p.devolucao.militar.nome+' · '+p.devolucao.condicao+' · '+(p.devolucao.obs||'')]);
+    for(const p of r.pendentes)out.push(['Chave pendente — '+p.numero+'/'+p.ano+' — '+p.veiculo.prefixo,'Retirada em '+stamp(p.retirada.em)+' · '+p.retirada.militar.nome+' · '+p.retirada.finalidade]);
+    for(const a of r.alteracoes)out.push(['Chave com alteração / não conferida — '+a.prefixo,a.condicao+' · '+(a.obs||'')]);
+    const conf=state.chavesConferencia;if(conf)out.push(['Conferência física das chaves','Encontradas: '+conf.quantidade+'; registradas como disponíveis: '+conf.esperadas+'. '+conf.obs]);
+    return out;
+  }
+  const keyBaseFollowup=followupRows;
+  followupRows=function(state){return [...keyBaseFollowup(state),...keyReportRows(state)];};
+
   const keyOriginalRender=render;
-  render=function(){keyOriginalRender();if(tab==='Chaves de viaturas'){keyDraw();if(!keyData&&!keyBusy&&navigator.onLine)void keyFlush(false);} };
+  render=function(){keyOriginalRender();if(tab==='Chaves de viaturas'){keyDraw();if(!keyData&&!keyBusy&&navigator.onLine)void keyFlush(false);}if(tab==='Checkout'){keyCheckoutDraw();if(!keyData&&!keyBusy&&navigator.onLine)void keyFlush(false);} };
   window.addEventListener('storage',e=>{if(e.key?.startsWith(keyQueuePrefix)){keyDraw();keySchedule();}});
   window.addEventListener('online',()=>{void keyFlush(false)});
 
