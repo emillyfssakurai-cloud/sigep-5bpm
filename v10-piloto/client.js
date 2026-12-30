@@ -186,9 +186,10 @@ function clienteNuvemSIGEP_() {
   const direct = async (method,...args) => {
     const response = await fetch(SIGEP_GATEWAY + '/api/sigep', {
       method:'POST',headers:{'Content-Type':'application/json'},
-      credentials:'omit',cache:'no-store',
+      credentials:'same-origin',cache:'no-store',
       body:JSON.stringify({method,args}),signal:AbortSignal.timeout(65000)
     });
+    if(response.status===401){window.location.replace('/entrar');throw Error('Sessão expirada. O rascunho local foi preservado.');}
     if(!response.ok){let detail='';try{detail=(await response.json()).error||'';}catch(_){}throw new Error(detail||('Gateway indisponível: HTTP '+response.status));}
     const reply = await response.json();
     if(reply.ok!==true || reply.mode!=='piloto')throw new Error(reply.error||'Resposta da nuvem não confirmada.');
@@ -384,6 +385,14 @@ function clienteNuvemSIGEP_() {
   cloudIndicator.id='cloudIndicator';cloudIndicator.setAttribute('role','status');cloudIndicator.setAttribute('aria-live','polite');
   cloudIndicator.style.cssText='justify-self:end;text-align:right;font-size:13px;color:#c5d7e6';
   document.querySelector('header').append(cloudIndicator);
+  const exitForm=document.createElement('form');exitForm.method='POST';exitForm.action='/sair';exitForm.style.cssText='margin:4px 0';
+  const exitButton=document.createElement('button');exitButton.type='submit';exitButton.className='secondary';exitButton.textContent='Sair do sistema';exitForm.append(exitButton);
+  exitForm.addEventListener('submit',e=>{if(!confirm('Sair do SIGEP? O rascunho local será preservado neste navegador.')){e.preventDefault();return;}captureDraft();if(!persist()){e.preventDefault();alert('Não foi possível preservar o rascunho local. Confira o salvamento antes de sair.');}});
+  document.querySelector('header').append(exitForm);
+  // Revalida a sessão ao voltar à aba. Não confundir falta de rede com sessão inválida.
+  const checkSession=async()=>{try{const r=await fetch('/api/session',{credentials:'same-origin',cache:'no-store'});if(r.status===401)window.location.replace('/entrar');}catch(_){}};
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkSession()});
+  window.addEventListener('pageshow',()=>void checkSession());
   const panelCloud=document.createElement('section');
   panelCloud.className='panel';
   panelCloud.style.display='none';
@@ -926,7 +935,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.10';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 13.0.0 — homologação';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
