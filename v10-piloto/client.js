@@ -444,7 +444,7 @@ function clienteNuvemSIGEP_() {
       const revisionChanged=Number.isSafeInteger(remote.historyRevision)&&lastHistoryRevision!==null&&remote.historyRevision!==lastHistoryRevision;
       if(Number.isSafeInteger(remote.historyRevision))lastHistoryRevision=remote.historyRevision;
       const historyChanged=revisionChanged||!sigepEqual_(now.history,confirmed.history)||now.serviceId!==confirmed.serviceId;
-      if(historyChanged)recentCache=null;
+      if(historyChanged){histInvalidate();void refreshHistCatalog(true);}
       if(!sigepEqual_(sigepContent_(now),sigepContent_(m.snapshot)))apply(m.snapshot);
       mark(confirmed,remote.revision);if(changed)rememberSync(null);
       if(historyChanged&&tab==='Histórico'&&historyRefreshHook)await historyRefreshHook();
@@ -476,7 +476,7 @@ function clienteNuvemSIGEP_() {
       const remote=await rpc('lerNuvem');
       const arquivado=await rpc('lerHistorico',(entry.state.ini||entry.closedAt).slice(0,7),entry.id);
       if(!remote.snapshot||!arquivado||JSON.stringify(arquivado.state)!==JSON.stringify(entry.state))throw Error('O encerramento ainda não foi confirmado.');
-      recentCache=null;
+      histInvalidate();void refreshHistCatalog(true);
       apply(remote.snapshot,'Histórico');mark(remote.snapshot,remote.revision);localStorage.removeItem(PENDING);pendingClose=null;
       status('Serviço encerrado. Histórico e Word confirmados no Drive do BPM.','ok');$('feedback').textContent='Serviço arquivado. Formulário disponível para o próximo turno.';
     }catch(e){ready=false;status('Encerramento não confirmado: '+e.message+' — formulário preservado. Nova tentativa automática quando possível.','err');if(!quiet)alert('O serviço não foi liberado. Preserve os dados; o sistema tentará novamente automaticamente quando possível.');}
@@ -560,9 +560,120 @@ function clienteNuvemSIGEP_() {
     });
   }
 
-  // Últimos sete: lista pronta no Drive e reaproveitada na memória desta página.
-  // Registros completos e buscas anteriores continuam sob demanda.
   let recentCache=null,histGeneration=0,lastHistoryRevision=null;
+
+  // Histórico: índice leve completo em RAM e IndexedDB; registros completos sob demanda.
+  // Nenhuma alteração no Drive é feita pelo cache. A gestão permanece online.
+  const histDBName=STORAGE_KEY+'-cache-historico-v1',histInvalidationKey=STORAGE_KEY+'-historico-invalidado';
+  let histCatalog=null,histFlight=null,histAgain=false,histEpoch=0,histCheckedAt=0,histProblem='';
+  function histMonth(row){return row.archiveMonth||(row.ini||row.closedAt).slice(0,7)}
+  function histNorm(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim()}
+  function histValidate(data){
+    if(!data||data.version!==1||typeof data.token!=='string'||!data.token||!Array.isArray(data.months)||!Array.isArray(data.rows)||data.rows.length>12000)throw Error('Catálogo histórico inválido.');
+    if(data.months.some(m=>typeof m!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(m))||new Set(data.months).size!==data.months.length)throw Error('Meses do histórico inválidos.');
+    const fields=['id','closedAt','ini','fim','num','turno','resp','respGrad','respMat','archiveMonth'];
+    if(data.rows.some(r=>!r||fields.some(k=>typeof r[k]!=='string')||!/^[a-zA-Z0-9-]{8,80}$/.test(r.id)||!data.months.includes(r.archiveMonth)||!Number.isSafeInteger(r.gestaoVersion)||r.gestaoVersion<0)||new Set(data.rows.map(r=>r.id)).size!==data.rows.length)throw Error('Registros do índice inválidos.');
+    return {version:1,token:data.token,months:data.months,rows:data.rows.map(r=>({...Object.fromEntries(fields.map(k=>[k,r[k]])),gestaoVersion:r.gestaoVersion})).sort((a,b)=>b.closedAt.localeCompare(a.closedAt)||b.id.localeCompare(a.id))};
+  }
+  function histLocalSearch(catalog,month,term,offset){
+    const terms=histNorm(term).split(/\s+/).filter(Boolean);
+    const rows=catalog.rows.filter(e=>{
+      if(month&&e.archiveMonth!==month)return false;
+      const date=v=>String(v||'').split('-').reverse().join('/');
+      const parte=String(e.num||'').replace(/\s*[/_-]\s*\d{4}$/,'')+'/'+e.ini.slice(0,4);
+      const hay=histNorm([parte,e.num,e.resp,e.respGrad,e.respMat,e.ini,e.fim,date(e.ini),date(e.fim)].join(' '));
+      return terms.every(t=>hay.includes(t));
+    });
+    return {rows:rows.slice(offset,offset+25),total:rows.length,offset};
+  }
+  function histOpenDB(){
+    return new Promise((resolve,reject)=>{
+      if(typeof indexedDB==='undefined'){reject(Error('Cache indisponível'));return;}
+      const req=indexedDB.open(histDBName,1);
+      req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('cache'))req.result.createObjectStore('cache')};
+      req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||Error('Cache indisponível'));req.onblocked=()=>reject(Error('Cache ocupado'));
+    });
+  }
+  async function histReadDB(k){
+    const db=await histOpenDB();
+    try{return await new Promise((resolve,reject)=>{
+      const req=db.transaction('cache','readonly').objectStore('cache').get(k);
+      req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error);
+    });}finally{db.close();}
+  }
+  async function histUpdateDB(k,update){
+    const db=await histOpenDB();
+    try{await new Promise((resolve,reject)=>{
+      const tx=db.transaction('cache','readwrite'),store=tx.objectStore('cache'),req=store.get(k);
+      req.onsuccess=()=>{try{const next=update(req.result||null);if(next===null)store.delete(k);else store.put(next,k)}catch(e){tx.abort();reject(e)}};
+      tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||Error('Cache não gravado'));tx.onabort=()=>reject(tx.error||Error('Cache não gravado'));
+    });}finally{db.close();}
+  }
+  function histInvalidatedAt(){try{return Number(localStorage.getItem(histInvalidationKey))||0}catch(_){return 0}}
+  const histInit=(async()=>{
+    try{
+      const stored=await histReadDB('catalog');
+      if(stored&&Number.isFinite(stored.fetchedAt)&&stored.fetchedAt>=histInvalidatedAt()&&!histEpoch){histCatalog=histValidate(stored.catalog);}
+    }catch(_){/* Consulta na nuvem permanece disponível. */}
+  })();
+  function histRecent(){return histCatalog?{version:1,months:histCatalog.months,rows:histCatalog.rows.slice(0,7)}:null;}
+  function histInvalidate(broadcast=true){
+    histEpoch++;histCatalog=null;recentCache=null;histCheckedAt=0;histProblem='';
+    if(broadcast)try{localStorage.setItem(histInvalidationKey,String(Date.now()))}catch(_){}
+    const cutoff=histInvalidatedAt();
+    void histUpdateDB('catalog',old=>old&&old.fetchedAt>cutoff?old:null).catch(()=>{});
+    if(histFlight)histAgain=true;
+  }
+  window.addEventListener('storage',e=>{if(e.key===histInvalidationKey){histInvalidate(false);void refreshHistCatalog(true);}});
+  async function refreshHistCatalog(force=false){
+    if(histFlight){if(force)histAgain=true;return histFlight;}
+    if(!navigator.onLine)return false;
+    if(!force&&histCheckedAt&&Date.now()-histCheckedAt<60000)return Boolean(histCatalog);
+    const epoch=histEpoch;
+    histFlight=(async()=>{
+      await histInit;
+      if(epoch!==histEpoch)return false;
+      const started=Date.now(),known=histCatalog?.token||'';
+      try{
+        const data=await rpc('catalogoHistorico',known);
+        if(epoch!==histEpoch||started<histInvalidatedAt())return false;
+        if(data?.unchanged===true){if(!histCatalog||data.version!==1||data.token!==known)throw Error('Confirmação histórica inválida.');}
+        else histCatalog=histValidate(data);
+        histCheckedAt=Date.now();histProblem='';
+        const snap={catalog:histCatalog,fetchedAt:started};
+        try{await histUpdateDB('catalog',old=>epoch!==histEpoch||started<histInvalidatedAt()?old:old&&old.fetchedAt>started?old:snap);}catch(_){}
+        if(epoch===histEpoch&&tab==='Histórico'&&historyRefreshHook)await historyRefreshHook();
+        return true;
+      }catch(e){histProblem=String(e.message||e);return false;}
+    })();
+    try{return await histFlight;}finally{
+      histFlight=null;if(histAgain){histAgain=false;void refreshHistCatalog(true);}
+    }
+  }
+  function histDocKey(row){return histMonth(row)+'/'+row.id+'/'+(row.gestaoVersion||0)}
+  function histDocValid(e,row){return Boolean(e&&e.id===row.id&&e.state&&Array.isArray(e.state.people)&&Array.isArray(e.state.docs)&&Array.isArray(e.state.rot))}
+  async function histReadDoc(row,trash=false){
+    const key=histDocKey(row),epoch=histEpoch;
+    // A versão do índice deve corresponder; lixeira e operações de gestão sempre usam o Drive.
+    const current=histCatalog?.rows.find(x=>x.id===row.id);
+    const canCache=!trash&&current&&histDocKey(current)===key;
+    if(canCache)try{
+      const docs=await histReadDB('docs'),hit=Array.isArray(docs)?docs.find(d=>d.key===key):null;
+      if(epoch===histEpoch&&hit&&histDocValid(hit.entry,row))return {entry:hit.entry,local:true};
+    }catch(_){}
+    const entry=await rpc('lerHistorico',histMonth(row),row.id);
+    if(!histDocValid(entry,row))throw Error('Registro não localizado ou incompatível.');
+    if(canCache&&epoch===histEpoch){
+      void histUpdateDB('docs',old=>{
+        if(epoch!==histEpoch)return old;
+        let docs=[{key,entry},...(Array.isArray(old)?old:[]).filter(d=>d.key!==key)].slice(0,20);
+        while(docs.length&&JSON.stringify(docs).length>8000000)docs.pop();
+        return docs;
+      }).catch(()=>{});
+    }
+    return {entry,local:false};
+  }
+
   historyPanel=function(){
     return panel('Histórico de serviços encerrados',
       '<p>Os últimos sete serviços encerrados aparecem automaticamente. Selecione o mês e o ano para ver todos os serviços do período. Para procurar uma pessoa em qualquer mês, digite o nome e clique em Buscar.</p>'+
@@ -586,7 +697,7 @@ function clienteNuvemSIGEP_() {
     const live=()=>generation===histGeneration&&tab==='Histórico'&&$('histResults')===result;
     form.addEventListener('input',e=>e.stopPropagation());
     form.addEventListener('change',e=>e.stopPropagation());
-    let request=0,mode='recent',loaded=recentCache,currentSearch=null,trashOffset=0;
+    let request=0,mode='recent',loaded=histRecent()||recentCache,currentSearch=null,trashOffset=0;
     function mostrar(rows,trash=false){
       result.replaceChildren();
       if(!rows.length)return;
@@ -606,7 +717,7 @@ function clienteNuvemSIGEP_() {
           const b=document.createElement('button');b.type='button';b.textContent=label;
           b.onclick=async()=>{
             b.disabled=true;
-            try{const e=await rpc('lerHistorico',row.archiveMonth||(row.ini||row.closedAt).slice(0,7),row.id);if(!e)throw Error('Registro não localizado.');if(live())action(copy(e.state));}
+            try{const d=await histReadDoc(row,trash);if(live()){if(d.local)statusEl.textContent='Documento gerado a partir da última versão consultada neste navegador.';action(copy(d.entry.state));}}
             catch(e){if(live())statusEl.textContent='Não foi possível abrir o registro: '+e.message;}
             finally{b.disabled=false;}
           };actions.append(b);
@@ -644,7 +755,7 @@ function clienteNuvemSIGEP_() {
         try{
           const result=await rpc('gerirHistorico',month,row.id,action,row.gestaoVersion||0,actor,reason,newRecordId(),payload);
           if(!result?.ok)throw Error('Alteração não confirmada.');
-          recentCache=null;
+          histInvalidate();void refreshHistCatalog(true);
           if(action==='reabrir'){
             if(!result.snapshot)throw Error('Reabertura registrada, mas o turno não foi recebido. A sincronização tentará recuperar.');
             if(!sigepEqual_(sigepContent_(pack()),sigepContent_(beforeReopen))){protectLocalVersions(pack(),result.snapshot);return blockRemote(result,'O turno local mudou durante a reabertura. Nenhum rascunho foi apagado.');}
@@ -686,17 +797,17 @@ function clienteNuvemSIGEP_() {
     function mostrarRecentes(data,atualizando=false){
       heading.textContent='Últimos 7 serviços encerrados';
       mostrar(data.rows);
-      statusEl.textContent=data.rows.length?data.rows.length+' serviço(s) recente(s).'+(atualizando?' Atualizando…':''):'Nenhum serviço encerrado.';
+      statusEl.textContent=data.rows.length?data.rows.length+' serviço(s) recente(s).'+(atualizando?' Cópia local — atualizando com o Drive…':!navigator.onLine?' Última cópia local — sem conexão.':''):'Nenhum serviço encerrado na lista consultada.';
     }
     async function pesquisar(month,term,offset,quiet=false){
       if(!live())return;
       if(!month&&!term){$('histClear').click();return;}
       mode='search';currentSearch={month,term,offset};
-      const seq=++request;heading.textContent='Resultado da busca no histórico';if(!quiet){statusEl.textContent='Buscando no Google Drive...';result.replaceChildren();}
+      const seq=++request;heading.textContent='Resultado da busca no histórico';if(!quiet&&!histCatalog){statusEl.textContent='Buscando no Google Drive...';result.replaceChildren();}
       try{
-        const data=await rpc('buscarHistorico',month,term,offset);
+        const local=Boolean(histCatalog),data=local?histLocalSearch(histCatalog,month,term,offset):await rpc('buscarHistorico',month,term,offset);
         if(!live()||seq!==request)return;
-        statusEl.textContent=data.total+' serviço(s) encontrado(s).'+(data.total?' Exibindo '+(offset+1)+'–'+(offset+data.rows.length)+'.':'');
+        statusEl.textContent=data.total+' serviço(s) encontrado(s).'+(data.total?' Exibindo '+(offset+1)+'–'+(offset+data.rows.length)+'.':'')+(local&&(!navigator.onLine||!histCheckedAt||histProblem)?' Última cópia local; atualização do Drive pendente.':'');
         mostrar(data.rows);
         const controls=document.createElement('div');controls.className='actions';
         for(const [label,next,disabled] of [['Anterior',Math.max(0,offset-25),offset===0],['Próxima',offset+25,offset+25>=data.total]]){
@@ -707,22 +818,32 @@ function clienteNuvemSIGEP_() {
     }
     historyRefreshHook=async()=>{
       if(!live())return;
-      if(mode==='trash')return showTrash(trashOffset,true);
+      const local=histRecent();
+      if(local){loaded=recentCache=local;preencherMeses(local);}
+      if(mode==='trash')return;
       if(mode==='search'&&currentSearch)return pesquisar(currentSearch.month,currentSearch.term,currentSearch.offset,true);
+      if(local){mostrarRecentes(local,!histCheckedAt||Boolean(histProblem));return;}
       const seq=++request;try{const data=await rpc('listarRecentes');if(live()&&seq===request&&mode==='recent'){loaded=recentCache=data;preencherMeses(data);mostrarRecentes(data);}}catch(e){if(live()&&seq===request)statusEl.textContent='Última lista preservada. Falha ao atualizar: '+e.message;}
     };
     form.onsubmit=e=>{e.preventDefault();e.stopPropagation();pesquisar(select.value,query.value.trim(),0);};
     $('histClear').onclick=()=>{++request;mode='recent';select.value='';query.value='';if(loaded)mostrarRecentes(loaded);else{heading.textContent='Últimos 7 serviços encerrados';result.replaceChildren();statusEl.textContent='Consultando histórico...';}};
-    if(loaded){preencherMeses(loaded);mostrarRecentes(loaded,true);}else{select.disabled=true;submit.disabled=true;}
-    try{
-      const data=await rpc('listarRecentes');
-      if(!live())return;
-      if(!data||data.version!==1||!Array.isArray(data.rows)||data.rows.length>7||!Array.isArray(data.months))throw Error('Índice rápido incompatível.');
-      loaded=recentCache=data;preencherMeses(data);
-      if(mode==='recent')mostrarRecentes(data);
-    }catch(e){
-      if(live()&&mode==='recent')statusEl.textContent=loaded?'Exibindo última lista recebida. Não foi possível atualizar: '+e.message:'Não foi possível consultar: '+e.message;
+    if(!loaded){await histInit;if(!live())return;loaded=histRecent()||recentCache;}
+    if(loaded){preencherMeses(loaded);mostrarRecentes(loaded,!histCheckedAt);}else{select.disabled=true;submit.disabled=true;}
+    const ok=await refreshHistCatalog();
+    if(!live())return;
+    const local=histRecent();
+    if(local){
+      loaded=recentCache=local;preencherMeses(local);
+      if(mode==='recent')mostrarRecentes(local,!ok);
+      if(!ok&&mode==='recent')statusEl.textContent=local.rows.length+' serviço(s) recente(s). Última cópia local — sincronização pendente.';
+      return;
     }
+    try{
+      const data=await rpc('listarRecentes');if(!live())return;
+      if(!data||data.version!==1||!Array.isArray(data.rows)||data.rows.length>7||!Array.isArray(data.months))throw Error('Índice rápido incompatível.');
+      loaded=recentCache=data;preencherMeses(data);if(mode==='recent')mostrarRecentes(data);
+    }catch(e){if(live()&&mode==='recent')statusEl.textContent=loaded?'Exibindo última lista recebida. Não foi possível atualizar: '+e.message:'Não foi possível consultar: '+e.message;}
+
   }
 
   newShift=closeCloud;
@@ -731,7 +852,7 @@ function clienteNuvemSIGEP_() {
     busy=true;lock(true);try{const latest=await rpc('lerNuvem');if(!latest.snapshot||latest.revision!==remoteCandidate.revision)throw Error('O estado remoto mudou; consulte novamente.');put(STORAGE_KEY+'-recuperacao-'+Date.now(),{snapshot:pack(),meta:get(META),pending:get(PENDING)});lastRaw=localStorage.getItem(STORAGE_KEY);apply(latest.snapshot);mark(latest.snapshot,latest.revision);rememberSync(null);localStorage.removeItem(PENDING);pendingClose=null;blocked=false;ready=true;remoteCandidate=null;$('cloudRestore').hidden=true;status('Versão da nuvem recuperada.','ok');}catch(e){status(e.message,'err');}finally{busy=false;lock(false);}
   };
   async function autoSync(){
-    if(!closing)void syncPreCatalog();
+    if(!closing){void syncPreCatalog();void refreshHistCatalog(true);}
     if(blocked||closing||busy||conflict)return;
     if(!ready)await boot();
     if(!ready||blocked||closing||busy||conflict)return;
@@ -740,7 +861,7 @@ function clienteNuvemSIGEP_() {
   setInterval(autoSync,10 * 60 * 1000);
   window.addEventListener('online',autoSync);
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.2 · Ambiente de demonstração';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 12.1.3 · Ambiente de demonstração';
   autoSync();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
