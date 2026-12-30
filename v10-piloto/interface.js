@@ -182,7 +182,7 @@ function panel(title,content){return `<section class="panel"><h2>${title}</h2>${
 const routineInstruction="O Permanência deverá realizar as atividades abaixo durante o serviço, garantindo a atualização das planilhas de controle, o atendimento e o encaminhamento das demandas, bem como o registro de eventuais alterações e pendências no campo de observações.";
 
 let sigepBaixarCartilha13=()=>alert('Conecte o sistema ao Drive para consultar a Cartilha.');
-let preCadastroBuscarLocal=null,preCadastroRegistrar=null,preCadastroAtualizarStatus=null,preCadastroMilitares13=null;
+let preCadastroBuscarLocal=null,preCadastroRegistrar=null,preCadastroAtualizarStatus=null,preCadastroMilitares13=null,preCadastroExato13=null;
 let preCadastroAtivo=false;
 // Gravar somente depois que o policial termina a identificação, nunca a cada letra.
 // O registro de ingresso e a checagem CADG continuam independentes.
@@ -233,7 +233,8 @@ function milLocalRows(){
     }
   }catch(_){}
   const map=new Map(rows.map(x=>[milNorm(x.mat),x]));
-  if(preCadastroMilitares13)for(const x of preCadastroMilitares13()){const old=map.get(milNorm(x.mat));if(!old||milNorm(old.nome)===milNorm(x.nome))map.set(milNorm(x.mat),x);}
+  // A identificação confirmada no catálogo prevalece sobre a cópia antiga local.
+  if(preCadastroMilitares13)for(const x of preCadastroMilitares13())map.set(milNorm(x.mat),x);
   return [...map.values()];
 }
 function milLocalSearch(q){
@@ -247,7 +248,10 @@ function milLocalRemember(p){
   try{
     const key=milCacheKey(item.mat),raw=localStorage.getItem(key),old=raw?milItem(JSON.parse(raw)):null;
     if(old&&milNorm(old.nome)!==milNorm(item.nome))return false;
-    if(!raw&&milLocalRows().length>=1000)return false;
+    if(!raw&&milLocalRows().length>=1000){
+      if(preCadastroRegistrar)preCadastroRegistrar({nome:item.nome,doc:item.mat,cat:'PM',grad:item.grad},true);
+      return true;
+    }
     const next=JSON.stringify({...item,grad:item.grad||old?.grad||''});
     if(raw!==next)localStorage.setItem(key,next);
     if(preCadastroRegistrar)preCadastroRegistrar({nome:item.nome,doc:item.mat,cat:'PM',grad:item.grad},true);
@@ -365,6 +369,12 @@ function sugerirPreCadastro(event){
   const q=input.value.trim();
   host.replaceChildren();
   if(q.length<3||!preCadastroBuscarLocal){host.hidden=true;input.setAttribute('aria-expanded','false');return;}
+  const exact=preCadastroExato13?.(q,'nome'),doc=$('pd-0');
+  if(exact&&doc&&(!doc.value.trim()||milNorm(doc.value)===milNorm(exact.doc))){
+    doc.value=exact.doc;
+    // O documento pode ser completado sem confirmar um ingresso ou alterar sua categoria.
+    captureDraft();save();host.hidden=true;input.setAttribute('aria-expanded','false');return;
+  }
   const data=preCadastroBuscarLocal(q);
   if(!data?.rows?.length){
     host.hidden=true;input.setAttribute('aria-expanded','false');return;
@@ -398,10 +408,15 @@ function teclaPreCadastro(event){
 }
 
 function sigepBuscarDocumento13(el){
- if(!preCadastroBuscarLocal||!el||el.value.trim().length<3)return;
- const q=el.value.trim(),data=preCadastroBuscarLocal(q);
- const host=$('preCadastroResultados');if(!host)return;
+ if(!preCadastroBuscarLocal||!el)return;
+ const q=el.value.trim(),host=$('preCadastroResultados');if(!host)return;
  host.replaceChildren();host.hidden=true;
+ if(q.length<3)return;
+ const exact=preCadastroExato13?.(q,'doc'),nome=$('pn-0');
+ if(exact&&nome&&(!nome.value.trim()||milNorm(nome.value)===milNorm(exact.nome))){
+  nome.value=exact.nome;captureDraft();save();return;
+ }
+ const data=preCadastroBuscarLocal(q);
  if(!data?.rows?.length)return;
  for(const p of data.rows){
   const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent=p.nome+' · '+p.doc;
@@ -413,15 +428,20 @@ function sigepBuscarDocumento13(el){
 
 function preencherPreCadastro(p){
   if(tab!=='Pessoas'||!$('pn-0'))return;
-  // O nome digitado para buscar não é uma alteração a confirmar.
-  const outros=['pd','pg','pp','ps','pa','pb','cadg','cadgObs'].some(k=>$(k+'-0')?.value.trim())||$('pc-0')?.value!=='V'||($('pe-0')?.value!==$('pe-0')?.defaultValue);
-  if(outros&&!confirm('Substituir os campos do cadastro em edição pelo cadastro selecionado? A entrada ainda não foi registrada.'))return;
+  const nome=$('pn-0'),doc=$('pd-0'),cat=$('pc-0'),grad=$('pg-0');
+  const different=doc?.value.trim()&&milNorm(doc.value)!==milNorm(p.doc);
+  const categoriaMudou=cat&&cat.value!==p.cat;
+  if(different&&!confirm('Substituir apenas a identificação pelo cadastro selecionado?'))return;
+  if(categoriaMudou&&$('ps-0')?.value.trim()&&!confirm('A categoria do cadastro selecionado é diferente. Alterar a categoria?'))return;
   ocultarPreCadastro();
-  for(const [k,v] of Object.entries({pn:p.nome,pd:p.doc,pc:p.cat,pg:'',ps:'',pp:'',pa:'',pb:'',pe:sigepAgora_().hora,pedata:sigepAgora_().data,cadg:'',cadgObs:''})){
-    const el=$(k+'-0');if(el)el.value=v;
+  nome.value=p.nome;if(doc)doc.value=p.doc;if(cat)cat.value=p.cat;
+  // Dados do ingresso não são apagados. Graduação e CADG exigem conferência do operador.
+  if(grad&&(different||categoriaMudou))grad.value='';
+  if(different){
+    for(const k of ['cadg','cadgObs']){const el=$(k+'-0');if(el)el.value='';}
   }
   syncPersonFields(0);syncCadgFields(0);captureDraft();save();
-  $('pa-0')?.focus();
+  if(p.cat==='PM'&&!grad?.value)$('pg-0')?.focus();else $('pa-0')?.focus();
 }
 
 const personKeys=['pn','pd','pc','pg','pp','ps','pa','pb','pe','pedata','cadg','cadgObs'];
