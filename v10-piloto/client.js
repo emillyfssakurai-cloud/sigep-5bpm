@@ -1160,25 +1160,19 @@ function clienteNuvemSIGEP_() {
     nome.oninput=()=>update(nome,mat,true);mat.oninput=()=>update(mat,nome,false);
     return ()=>{if(!nome.value.trim()||!mat.value.trim()||!grad.value)throw Error('Preencha nome, matrícula e posto/graduação.');return {nome:nome.value.trim(),matricula:mat.value.trim(),graduacao:grad.value};};
   }
-  function keyMovimento(v,p=null){
-    keyDialog(p?'Registrar devolução':'Registrar retirada',form=>{
+  function keyMovimento(v){
+    keyDialog('Registrar retirada',form=>{
       form.append(keyText('p',v.prefixo+' · '+v.placa+' · '+v.unidade));
-      const militar=keyMilFields(form),finalidade=p?null:keyField(form,'Finalidade da retirada');
-      const condicao=p?keyField(form,'Condição da chave','Disponível',['Disponível','Com alterações']):null,obs=keyField(form,'Observações');
+      const militar=keyMilFields(form),finalidade=keyField(form,'Finalidade da retirada'),obs=keyField(form,'Observações');
       return async()=>{
-        const m=militar();if(finalidade&&!finalidade.value.trim())throw Error('Informe a finalidade.');
-        if(condicao?.value==='Com alterações'&&!obs.value.trim())throw Error('Informe a alteração.');
-        await keyEnqueue(p?'devolver':'retirar',p?{protocoloId:p.id,militar:m,condicao:condicao.value,obs:obs.value}:{viaturaId:v.id,militar:m,finalidade:finalidade.value,obs:obs.value});
+        const m=militar();if(!finalidade.value.trim())throw Error('Informe a finalidade.');
+        await keyEnqueue('retirar',{viaturaId:v.id,militar:m,finalidade:finalidade.value,obs:obs.value});
         milLocalRemember({nome:m.nome,mat:m.matricula,grad:m.graduacao});
       };
     });
   }
-  function keyConferir(v){
-    keyDialog('Conferência física — '+v.prefixo,form=>{
-      const condicao=keyField(form,'Condição','Disponível',['Disponível','Com alterações']),obs=keyField(form,'Observações');
-      return async()=>{if(condicao.value==='Com alterações'&&!obs.value.trim())throw Error('Descreva a alteração.');await keyEnqueue('conferir',{viaturaId:v.id,condicao:condicao.value,obs:obs.value});};
-    });
-  }
+  function keyStamp(value){return new Date(value).toLocaleString('pt-BR',{timeZone:'America/Campo_Grande'});}
+  function keyResponsavel(p){const m=p.retirada.militar;return [m.graduacao,m.nome].filter(Boolean).join(' ');}
   function keyDraw(){
     const host=$('chaves13Host');if(!host)return;
     const active=document.activeElement,id=active?.id,start=active?.selectionStart;
@@ -1199,7 +1193,7 @@ function clienteNuvemSIGEP_() {
     const q=keyNorm(keySearch);
     const matches=all.filter(v=>keyNorm([v.prefixo,v.placa,v.modelo,v.secao,v.unidade].join(' ')).includes(q));
     const resumo=keyData?.resumo;
-    if(resumo)host.append(keyText('p','Disponíveis: '+resumo.disponiveis+' · Retiradas: '+resumo.pendentes.length+' · Com alterações / não conferidas: '+resumo.alteracoes.length));
+    if(resumo)host.append(keyText('p','Na Permanência: '+resumo.disponiveis+' · Retiradas: '+resumo.pendentes.length+(resumo.alteracoes.length?' · Cadastros a conferir: '+resumo.alteracoes.length:'')));
     for(const group of ['bpm','outra']){
       host.append(keyText('h3',group==='bpm'?'Viaturas do 5º BPM':'Viaturas de outras unidades'));
       const rows=matches.filter(v=>v.vinculo===group);
@@ -1207,24 +1201,27 @@ function clienteNuvemSIGEP_() {
       for(const v of rows){
         const box=document.createElement('section');box.className='panel';
         const p=open.find(x=>x.viaturaId===v.id),local=waiting.some(x=>x.id===v.id);
-        box.append(keyText('strong',v.prefixo+' — '+v.placa),keyText('p',[v.modelo,v.secao,v.unidade].filter(Boolean).join(' · ')),keyText('p',!v.ativo?'Inativa':local?'Cadastro local — aguardando Drive':p?'Retirada — protocolo '+p.numero+'/'+p.ano:v.condicao));
-        if(p)box.append(keyText('p','Retirada: '+new Date(p.retirada.em).toLocaleString('pt-BR',{timeZone:'America/Campo_Grande'})+' · '+p.retirada.militar.nome));
+        box.append(keyText('strong',v.prefixo+' — '+v.placa),keyText('p',[v.modelo,v.secao,v.unidade].filter(Boolean).join(' · ')),keyText('p',!v.ativo?'Inativa':local?'Cadastro local — aguardando Drive':p?'Retirada — '+keyResponsavel(p):v.condicao==='Disponível'?'Na Permanência':'Conferência inicial necessária'));
+        if(p)box.append(keyText('p','Retirada em: '+keyStamp(p.retirada.em)+' · Matrícula: '+p.retirada.militar.matricula));
         const b=document.createElement('div');b.className='actions';
         if(!local){
           b.append(keyButton('Editar',()=>keyCadastro(v)));
-          if(v.ativo&&p)b.append(keyButton('Registrar devolução',()=>keyMovimento(v,p),false));
-          else if(v.ativo){b.append(keyButton('Conferir chave',()=>keyConferir(v)));if(v.condicao==='Disponível')b.append(keyButton('Registrar retirada',()=>keyMovimento(v),false));b.append(keyButton(v.vinculo==='outra'?'Finalizar permanência':'Inativar',async()=>{if(confirm('Inativar este cadastro preservando o histórico?'))await keyEnqueue('inativar',{viaturaId:v.id});}));}
+          if(v.ativo&&p){
+            const queued=queue.some(r=>r.op.tipo==='devolver'&&r.op.protocoloId===p.id);
+            const button=keyButton(queued?'Devolução aguardando sincronização':'Registrar devolução',()=>keyEnqueue('devolver',{protocoloId:p.id}),false);button.disabled=queued||keyBusy;b.append(button);
+          }
+          else if(v.ativo){if(v.condicao!=='Disponível')b.append(keyButton('Confirmar chave na Permanência',()=>keyEnqueue('conferir',{viaturaId:v.id,condicao:'Disponível',obs:''})));if(v.condicao==='Disponível')b.append(keyButton('Registrar retirada',()=>keyMovimento(v),false));b.append(keyButton(v.vinculo==='outra'?'Finalizar permanência':'Inativar',async()=>{if(confirm('Inativar este cadastro preservando o histórico?'))await keyEnqueue('inativar',{viaturaId:v.id});}));}
           else b.append(keyButton('Reativar',()=>keyEnqueue('reativar',{viaturaId:v.id})));
           if(!p)b.append(keyButton('Excluir sem histórico',async()=>{if(confirm('Excluir somente se não houver protocolo associado?'))await keyEnqueue('excluir',{viaturaId:v.id});}));
         }
         box.append(b);host.append(box);
       }
     }
-    host.append(keyText('h3','Histórico recente de protocolos'));
-    const hs=keyField(host,'Pesquisar nos últimos 100 protocolos',keyHistorySearch);hs.id='chaves13HistBusca';hs.oninput=()=>{keyHistorySearch=hs.value;keyDraw();};
+    host.append(keyText('h3','Últimas 20 movimentações de chaves'));
+    const hs=keyField(host,'Filtrar movimentações recentes',keyHistorySearch);hs.id='chaves13HistBusca';hs.oninput=()=>{keyHistorySearch=hs.value;keyDraw();};
     const hq=keyNorm(keyHistorySearch);
-    for(const p of [...(keyData?.protocolos||[])].reverse().filter(p=>keyNorm([p.numero+'/'+p.ano,p.veiculo?.placa,p.veiculo?.prefixo,p.veiculo?.secao,p.retirada?.militar?.nome,p.devolucao?.militar?.nome,p.retirada?.em].join(' ')).includes(hq))){
-      host.append(keyText('p',p.numero+'/'+p.ano+' · '+p.veiculo.prefixo+' · '+p.retirada.militar.nome+' · '+(p.devolucao?'Devolvida':'Pendente')));
+    for(const p of (keyData?.movimentos||[]).filter(p=>keyNorm([p.veiculo?.placa,p.veiculo?.prefixo,p.veiculo?.secao,p.veiculo?.unidade,p.militar?.nome,p.militar?.matricula,p.em,p.tipo].join(' ')).includes(hq))){
+      host.append(keyText('p',keyStamp(p.em)+' · '+p.tipo+' · '+p.veiculo.prefixo+' / '+p.veiculo.placa+(p.tipo==='Retirada'?' · '+[p.militar.graduacao,p.militar.nome].join(' '):' · Na Permanência')));
     }
     if(id==='chaves13Busca'||id==='chaves13HistBusca'){const next=$(id);next?.focus();if(Number.isInteger(start))next?.setSelectionRange(start,start);}
   }
@@ -1236,22 +1233,23 @@ function clienteNuvemSIGEP_() {
     section.append(keyText('h3','Conferência física das chaves de viaturas'));
     const resumo=keyData?.serviceId===localServiceId?keyData.resumo:null;
     if(resumo){
-      section.append(keyText('p','Disponíveis no sistema: '+resumo.disponiveis+' · Pendentes de devolução: '+resumo.pendentes.length+' · Com alterações ou não conferidas: '+resumo.alteracoes.length));
+      section.append(keyText('p','Total de chaves em controle: '+(resumo.disponiveis+resumo.pendentes.length+resumo.alteracoes.length)+' · Na Permanência: '+resumo.disponiveis+' · Retiradas: '+resumo.pendentes.length));
       const conf=s.chavesConferencia;
-      section.append(keyText('p',conf?.revision===keyData.revision?'Conferência registrada: '+conf.quantidade+' chaves disponíveis encontradas. '+(conf.obs||''):'Conferência ainda não confirmada para a situação atual das chaves.'));
-      for(const p of resumo.pendentes)section.append(keyText('p','Pendente: '+p.veiculo.prefixo+' — '+p.numero+'/'+p.ano));
+      section.append(keyText('p',conf?.revision===keyData.revision?'Conferência registrada: '+(conf.condicao||(conf.obs?'Com alterações':'Sem alterações'))+'. '+(conf.obs||''):'Conferência ainda não confirmada para a situação atual das chaves.'));
+      for(const p of resumo.pendentes)section.append(keyText('p','Retirada: '+p.veiculo.prefixo+' / '+p.veiculo.placa+' — '+keyResponsavel(p)+' — '+keyStamp(p.retirada.em)));
       for(const a of resumo.alteracoes)section.append(keyText('p','A conferir: '+a.prefixo+' — '+a.condicao+' '+(a.obs||'')));
       section.append(keyButton('Registrar conferência física',()=>keyDialog('Conferência física das chaves',form=>{
-        form.append(keyText('p','Confira fisicamente as chaves disponíveis, as retiradas pendentes e as alterações exibidas no protocolo.'));
-        const qtd=keyField(form,'Quantidade de chaves disponíveis encontradas',String(resumo.disponiveis));qtd.type='number';qtd.min='0';qtd.step='1';
-        const obs=keyField(form,'Alterações / providências / observações',conf?.obs||'');
+        form.append(keyText('p','Confira fisicamente as chaves presentes na Permanência e identifique as chaves retiradas.'));
+        const condicao=keyField(form,'Conferência física',conf?.obs?'Com alterações':'Sem alterações',['Sem alterações','Com alterações']);
+        const obs=keyField(form,'Descreva as alterações encontradas',conf?.obs||'');
+        const mostrar=()=>{obs.parentElement.hidden=condicao.value!=='Com alterações';};condicao.onchange=mostrar;mostrar();
         const revision=keyData.revision,serviceId=localServiceId;
         return async()=>{
-          if(qtd.value===''||!Number.isSafeInteger(Number(qtd.value))||Number(qtd.value)<0)throw Error('Informe a quantidade conferida.');
+          if(condicao.value==='Com alterações'&&!obs.value.trim())throw Error('Descreva as alterações encontradas.');
           const fresh=await keyRefresh();
           if(fresh.serviceId!==serviceId||fresh.revision!==revision){keyCheckoutDraw();throw Error('As chaves foram atualizadas. Abra a conferência novamente.');}
-          if((Number(qtd.value)!==resumo.disponiveis||resumo.alteracoes.length)&&!obs.value.trim())throw Error('Informe as alterações ou providências.');
-          s.chavesConferencia={revision,quantidade:Number(qtd.value),esperadas:resumo.disponiveis,obs:obs.value.trim(),em:new Date().toISOString(),por:militaryIdentity(s.respGrad,s.resp,s.respMat)};
+          if(resumo.alteracoes.length&&condicao.value==='Sem alterações')throw Error('Confirme os cadastros ainda não conferidos ou descreva as alterações.');
+          s.chavesConferencia={revision,quantidade:resumo.disponiveis,esperadas:resumo.disponiveis,condicao:condicao.value,obs:condicao.value==='Com alterações'?obs.value.trim():'',em:new Date().toISOString(),por:militaryIdentity(s.respGrad,s.resp,s.respMat)};
           if(!save())throw Error('Conferência ainda não confirmada no navegador.');
           keyCheckoutDraw();
         };
@@ -1262,13 +1260,12 @@ function clienteNuvemSIGEP_() {
   }
   function keyReportRows(state){
     const r=state.chavesResumo;if(!r)return [];
-    const out=[['Protocolo de chaves de viaturas','Retiradas no turno: '+r.retiradas.length+'; devoluções: '+r.devolucoes.length+'; pendentes: '+r.pendentes.length+'; disponíveis: '+r.disponiveis+'.']];
-    const stamp=x=>new Date(x).toLocaleString('pt-BR',{timeZone:'America/Campo_Grande'});
-    for(const p of r.retiradas)out.push(['Retirada — '+p.numero+'/'+p.ano+' — '+p.veiculo.prefixo+' / '+p.veiculo.placa,stamp(p.retirada.em)+' · '+p.retirada.militar.graduacao+' '+p.retirada.militar.nome+' · '+p.retirada.finalidade+' · '+(p.retirada.obs||'')]);
-    for(const p of r.devolucoes)out.push(['Devolução — '+p.numero+'/'+p.ano+' — '+p.veiculo.prefixo,stamp(p.devolucao.em)+' · '+p.devolucao.militar.graduacao+' '+p.devolucao.militar.nome+' · '+p.devolucao.condicao+' · '+(p.devolucao.obs||'')]);
-    for(const p of r.pendentes)out.push(['Chave pendente — '+p.numero+'/'+p.ano+' — '+p.veiculo.prefixo,'Retirada em '+stamp(p.retirada.em)+' · '+p.retirada.militar.nome+' · '+p.retirada.finalidade]);
-    for(const a of r.alteracoes)out.push(['Chave com alteração / não conferida — '+a.prefixo,a.condicao+' · '+(a.obs||'')]);
-    const conf=state.chavesConferencia;if(conf)out.push(['Conferência física das chaves','Encontradas: '+conf.quantidade+'; registradas como disponíveis: '+conf.esperadas+'. '+conf.obs]);
+    const out=[['Controle de chaves de viaturas','Retiradas no turno: '+r.retiradas.length+'; devoluções: '+r.devolucoes.length+'; atualmente retiradas: '+r.pendentes.length+'; na Permanência: '+r.disponiveis+'.']];
+    for(const p of r.retiradas)out.push(['Retirada — '+p.veiculo.prefixo+' / '+p.veiculo.placa,keyStamp(p.retirada.em)+' · '+keyResponsavel(p)+' · '+p.retirada.finalidade+' · '+(p.retirada.obs||'')]);
+    for(const p of r.devolucoes)out.push(['Devolução — '+p.veiculo.prefixo+' / '+p.veiculo.placa,keyStamp(p.devolucao.em)+' · Na Permanência']);
+    for(const p of r.pendentes)out.push(['Chave retirada — '+p.veiculo.prefixo+' / '+p.veiculo.placa,'Retirada em '+keyStamp(p.retirada.em)+' · '+keyResponsavel(p)+' · '+p.retirada.finalidade]);
+    for(const a of r.alteracoes)out.push(['Cadastro a conferir — '+a.prefixo,a.condicao+' · '+(a.obs||'')]);
+    const conf=state.chavesConferencia;if(conf)out.push(['Conferência física das chaves','Na Permanência (registro): '+conf.esperadas+'. '+(conf.condicao||(conf.obs?'Com alterações':'Sem alterações'))+'. '+(conf.obs||'')]);
     return out;
   }
   const keyBaseFollowup=followupRows;
