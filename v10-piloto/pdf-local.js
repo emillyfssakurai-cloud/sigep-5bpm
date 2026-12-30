@@ -28,7 +28,7 @@ function gerarPartePdfLocal13(a){
   heading('3. Protocolo de documentos oficiais');table(documentHeaders,documentRows(a),tableWidths[2]);
   heading(section4);text('Material: '+clean(a.mat));text('Pessoal: '+clean(a.pes));text('Outras alterações: '+clean(a.alt));
   if(a.observacao?.trim())text('Observação do Permanência: '+a.observacao);
-  text('Resumo: '+summaryTotal(a));const followup=followupRows(a);if(followup.length)table(followupHeaders,followup,tableWidths[3]);
+  text('Resumo: '+summaryTotal(a));
   heading('5. Passagem de serviço');text(handover(a));if(y+37>bottom)page();
   text(closingDate(a),{center:true});y+=12;text('_________________________________________\n'+signatureName(a)+'\n'+signatureMat(a),{center:true});
   const logo='data:image/png;base64,'+TPL['word/media/image1.png'],prop=doc.getImageProperties(logo),lw=Math.min(150,prop.width/prop.height*17),lh=lw*prop.height/prop.width,count=doc.getNumberOfPages();
