@@ -177,12 +177,6 @@ function testarArquivoMensal(source){
     assert(result.total===1&&result.rows[0].respMat===a.state.respMat,'identidade antiga na busca');
     assert(api.buscarHistorico_('2026-11','',0).rows[0].resp===a.state.resp,'lista mensal incorreta');
   });
-  run('Novo fechamento sem número e data é rejeitado',()=>{
-    const e=entry('2027-04-05',999);Object.assign(e.state,{ini:'',fim:'',num:''});
-    const n=api.lerNuvem_();let refused=false;
-    try{api.encerrarNuvem_(snap(state('',0),[e]),n.revision,e.id,'Parte.docx','80,75,3,4,1')}catch(err){refused=/número válido/.test(err.message)}
-    assert(refused&&api.lerNuvem_().revision===n.revision,'fechamento inválido aceito');
-  });
   run('Mesclagem real do servidor: dois dispositivos, campos e documentos distintos',()=>{
     const n=api.lerNuvem_(),base=api.sigepNormalize_(n.snapshot),l=cp(base),r=cp(base);
     l.state.resp='Sessao A';l.state.docs.push({_sigepId:'doc-aaaa',protocolo:'1'});l._sigepOp='operacao-aaaa';
@@ -322,6 +316,14 @@ function testarArquivoMensal(source){
     assert(triggers.map(t=>t.hour).join(',')==='3,4,5'&&triggers[2].weekday==='SUNDAY'&&triggers.every(t=>t.zone==='America/Campo_Grande'),'agenda incorreta');
   });
 
+  run('Encerramento sem número, data ou responsável: histórico preservado com identificador único',()=>{
+    const e=entry('2027-04-05',999);Object.assign(e.state,{ini:'',fim:'',num:'',resp:'',respMat:'',respGrad:''});
+    e.rascunhosNaoRegistrados={Pessoas:[{pn:'Pessoa fictícia incompleta'}],Documentos:null};
+    const n=api.lerNuvem_();
+    api.encerrarNuvem_(snap(state('',0),[e]),n.revision,e.id,'Parte.docx','80,75,3,4,1');
+    const archived=api.lerHistorico_('2027-04',e.id);
+    assert(archived.id===e.id&&archived.state.ini===''&&archived.state.num===''&&archived.state.resp===''&&archived.rascunhosNaoRegistrados.Pessoas[0].pn==='Pessoa fictícia incompleta','Dados ausentes ou rascunhos alterados');
+  });
   return report;
 }
 
