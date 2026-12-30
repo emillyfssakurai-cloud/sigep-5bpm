@@ -1040,6 +1040,8 @@ function clienteNuvemSIGEP_() {
   // Catálogo de chaves: gravações críticas confirmadas pelo servidor; cadastro local com fila de 60 s.
   const keyQueuePrefix=STORAGE_KEY+'-chaves-fila13-';
   let keyData=null,keyBusy=false,keyTimer=null,keyError='',keySearch='',keyHistorySearch='';
+  let keyHistoryYear='',keyHistoryMonth='',keyHistoryType='',keyHistoryResult=null,keyHistoryTimer=null,keyHistorySeq=0,keyHistoryLoading=false,keyHistoryError='';
+  const keyHistoryCache=new Map();
   const keyNorm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim();
   function keyQueue(){
     const out=[];
@@ -1061,6 +1063,7 @@ function clienteNuvemSIGEP_() {
     if(!navigator.onLine)throw Error('Sem conexão para consultar as chaves.');
     const data=await rpc('chaves13Consultar');
     if(!data||!Array.isArray(data.viaturas)||!Array.isArray(data.abertos)||!Array.isArray(data.protocolos)||!data.resumo)throw Error('Resposta do protocolo inválida.');
+    if(keyData?.revision!==data.revision){keyHistoryCache.clear();keyHistoryResult=null;keyHistorySeq++;keyHistoryLoading=false;keyHistoryError='';}
     keyData=data;return data;
   }
   async function keyFlush(force=false){
@@ -1173,6 +1176,41 @@ function clienteNuvemSIGEP_() {
   }
   function keyStamp(value){return new Date(value).toLocaleString('pt-BR',{timeZone:'America/Campo_Grande'});}
   function keyResponsavel(p){const m=p.retirada.militar;return [m.graduacao,m.nome].filter(Boolean).join(' ');}
+  function keyHistoryFilters(){return {q:keyHistorySearch.trim(),ano:keyHistoryYear,mes:keyHistoryMonth,tipo:keyHistoryType};}
+  function keyHistoryRender(){
+    const host=$('chaves13HistResultados');if(!host)return;host.replaceChildren();
+    if(keyHistoryLoading)host.append(keyText('p','Consultando histórico…'));
+    if(keyHistoryError)host.append(keyText('p',keyHistoryError));
+    const rows=keyHistoryResult?.rows||(!keyHistoryLoading&&!keyHistoryError?keyData?.movimentos||[]:[]);
+    for(const p of rows)host.append(keyText('p',keyStamp(p.em)+' · '+p.tipo+' · '+p.veiculo.prefixo+' / '+p.veiculo.placa+(p.tipo==='Retirada'?' · '+[p.militar.graduacao,p.militar.nome].join(' '):' · Na Permanência')));
+    if(!rows.length&&!keyHistoryLoading&&!keyHistoryError)host.append(keyText('p','Nenhuma movimentação encontrada.'));
+    if(keyHistoryResult?.next)host.append(keyButton('Próximos 50 resultados',()=>keyHistoryFetch(keyHistoryResult.next)));
+    if(keyHistoryResult?.cursor)host.append(keyButton('Primeiros resultados',()=>keyHistoryFetch(null)));
+  }
+  async function keyHistoryFetch(cursor=null){
+    if(tab!=='Chaves de viaturas'||exitSaving||closing)return;
+    const filters=keyHistoryFilters(),request={...filters,cursor},seq=++keyHistorySeq;
+    const cacheKey=JSON.stringify([keyData?.revision,request]);
+    keyHistoryError='';keyHistoryLoading=true;keyHistoryRender();
+    try{
+      if(!navigator.onLine)throw Error('Sem conexão. A pesquisa completa requer acesso ao Drive.');
+      let result=keyHistoryCache.get(cacheKey);
+      if(!result)result=await rpc('chaves13Historico',request);
+      if(seq!==keyHistorySeq)return;
+      if(result?.changed){keyHistoryResult=null;keyHistoryCache.clear();keyHistoryError='O histórico mudou. Pesquise novamente.';return;}
+      if(!Array.isArray(result?.rows)||result.rows.length>50)throw Error('Resposta do histórico inválida.');
+      if(keyHistoryCache.size>=30)keyHistoryCache.delete(keyHistoryCache.keys().next().value);
+      keyHistoryCache.set(JSON.stringify([result.revision,request]),result);
+      keyHistoryResult={...result,cursor};
+    }catch(e){if(seq===keyHistorySeq)keyHistoryError=String(e.message||e);}
+    finally{if(seq===keyHistorySeq){keyHistoryLoading=false;keyHistoryRender();}}
+  }
+  function keyHistoryChanged(){
+    clearTimeout(keyHistoryTimer);keyHistorySeq++;keyHistoryResult=null;keyHistoryError='';
+    const f=keyHistoryFilters();
+    if(!f.q&&!f.ano&&!f.mes&&!f.tipo){keyHistoryLoading=false;keyHistoryRender();return;}
+    keyHistoryLoading=true;keyHistoryRender();keyHistoryTimer=setTimeout(()=>void keyHistoryFetch(null),450);
+  }
   function keyDraw(){
     const host=$('chaves13Host');if(!host)return;
     const active=document.activeElement,id=active?.id,start=active?.selectionStart;
@@ -1218,11 +1256,13 @@ function clienteNuvemSIGEP_() {
       }
     }
     host.append(keyText('h3','Últimas 20 movimentações de chaves'));
-    const hs=keyField(host,'Filtrar movimentações recentes',keyHistorySearch);hs.id='chaves13HistBusca';hs.oninput=()=>{keyHistorySearch=hs.value;keyDraw();};
-    const hq=keyNorm(keyHistorySearch);
-    for(const p of (keyData?.movimentos||[]).filter(p=>keyNorm([p.veiculo?.placa,p.veiculo?.prefixo,p.veiculo?.secao,p.veiculo?.unidade,p.militar?.nome,p.militar?.matricula,p.em,p.tipo].join(' ')).includes(hq))){
-      host.append(keyText('p',keyStamp(p.em)+' · '+p.tipo+' · '+p.veiculo.prefixo+' / '+p.veiculo.placa+(p.tipo==='Retirada'?' · '+[p.militar.graduacao,p.militar.nome].join(' '):' · Na Permanência')));
-    }
+    const hs=keyField(host,'Pesquisar todo o histórico: placa, prefixo, militar, matrícula, unidade ou seção',keyHistorySearch);hs.id='chaves13HistBusca';hs.maxLength=120;hs.oninput=()=>{keyHistorySearch=hs.value;keyHistoryChanged();};
+    const year=keyField(host,'Ano (opcional)',keyHistoryYear);year.maxLength=4;year.inputMode='numeric';year.onchange=()=>{keyHistoryYear=year.value.trim();keyHistoryChanged();};
+    const month=keyField(host,'Mês (opcional)',keyHistoryMonth,['',...Array.from({length:12},(_,i)=>String(i+1).padStart(2,'0'))]);month.onchange=()=>{keyHistoryMonth=month.value;keyHistoryChanged();};
+    const type=keyField(host,'Movimentação (opcional)',keyHistoryType,['','Retirada','Devolução']);type.onchange=()=>{keyHistoryType=type.value;keyHistoryChanged();};
+    host.append(keyButton('Pesquisar histórico completo',()=>{clearTimeout(keyHistoryTimer);keyHistoryYear=year.value.trim();return keyHistoryFetch(null);}));
+    host.append(keyButton('Limpar filtros',()=>{keyHistorySearch=keyHistoryYear=keyHistoryMonth=keyHistoryType='';keyHistoryChanged();keyDraw();}));
+    const results=document.createElement('div');results.id='chaves13HistResultados';host.append(results);keyHistoryRender();
     if(id==='chaves13Busca'||id==='chaves13HistBusca'){const next=$(id);next?.focus();if(Number.isInteger(start))next?.setSelectionRange(start,start);}
   }
 
