@@ -254,6 +254,18 @@ function testarArquivoMensal(source){
     let refused=false;try{api.listarPreCadastros_(-2)}catch(e){refused=true}
     assert(refused,'Revisão inválida aceita');
   });
+  run('Pré-cadastro de simulação sem prefixos, com códigos numéricos reservados',()=>{
+    const pessoa={nome:'Ana Oliveira',doc:'127',cat:'V',grad:''};
+    api.salvarPreCadastro_(pessoa);
+    api.salvarPreCadastro_({...pessoa,nome:'Ana Oliveira'});
+    assert(api.buscarPreCadastro_('Ana Oliveira').total===1,'Cadastro sem prefixo ausente ou duplicado');
+    assert(api.buscarPreCadastro_('127').rows.some(r=>r.nome==='Ana Oliveira'&&r.doc==='127'),'Documento de simulação não localizado');
+    for(const doc of ['000','1234','123456','12345678900','123.456.789-00','RG123456']){
+      let refused=false;try{api.salvarPreCadastro_({...pessoa,doc})}catch(e){refused=true}
+      assert(refused,'Formato de identificação fora da simulação aceito: '+doc);
+    }
+    assert(api.buscarPreCadastro_('TESTE-001').total===1,'Cadastro legado perdido');
+  });
   run('Catálogo do histórico: todos os meses, revisão e exclusão de cancelados/reabertos',()=>{
     const first=api.catalogoHistorico_('');
     assert(first.version===1&&first.rows.length>7&&first.months.length>=2,'Catálogo incompleto');
