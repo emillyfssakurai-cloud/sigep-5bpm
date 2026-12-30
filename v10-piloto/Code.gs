@@ -1468,6 +1468,7 @@ function envioResumo13_(a){
  const rot=s.rot||[],people=s.people||[],docs=s.docs||[],repasses=(s.repassesRecebidos||[]).filter(p=>!p.resolvida);
  const atividades=['Atendimento 190 e despacho de ocorrências às VTRs','Planilha de operações vigentes','Planilha de atendimento 190','Planilha diária de área (CPA-6)','Documento de ocorrência de vulto/e-mail CPA-6'];
  const limpa=v=>String(v??'').trim()||'Não informado';
+ const identificar=(grad,nome,mat)=>limpa([grad,nome].map(v=>String(v??'').trim()).filter(Boolean).join(' '))+(String(mat??'').trim()?' — Matrícula: '+String(mat).trim():'');
  const labels={C:'Cumprida',P:'Pendente',NA:'Não aplicável'};
  const ingressos=people.filter(x=>!x.herdado),recebidos=docs.filter(x=>!x.herdado);
  const assunto='SIGEP – Encaminhamento da Parte Diária nº '+num+' – '+s.ini+' – '+s.turno+'º turno';
@@ -1485,7 +1486,7 @@ function envioResumo13_(a){
  '','ALTERAÇÕES E PROVIDÊNCIAS','Material: '+limpa(s.mat),'Pessoal: '+limpa(s.pes),'Outras alterações: '+limpa(s.alt),'Observações: '+limpa(s.observacao),
  'Pendências administrativas: '+limpa(s.pendencias),'Providências para o próximo turno: '+limpa(s.providencia),'Pendências anteriores ainda não resolvidas: '+repasses.length,
  ...repasses.map(p=>'- '+limpa(p.nome)+' | Origem: '+limpa(p.origem)+' | Providência: '+limpa(p.nota)),
- '','PASSAGEM DE SERVIÇO','Transmitido por: '+id,'Recebido por: '+[s.proxGrad,s.prox,s.proxMat].filter(Boolean).join(' '),'','As demais informações encontram-se detalhadas na Parte Diária anexa.','','Respeitosamente,',[s.respGrad,s.resp].filter(Boolean).join(' '),'Permanência do 5º BPM','','Mensagem gerada automaticamente pelo SIGEP – Sistema Integrado de Gestão da Permanência.'].join('\n');
+ '','PASSAGEM DE SERVIÇO','Assumi o serviço de: '+identificar(s.anteriorGrad,s.anterior,s.anteriorMat),'Permanência responsável pelo turno: '+identificar(s.respGrad,s.resp,s.respMat),'Passei o serviço para: '+identificar(s.proxGrad,s.prox,s.proxMat),'','As demais informações encontram-se detalhadas na Parte Diária anexa.','','Respeitosamente,',[s.respGrad,s.resp].filter(Boolean).join(' '),'Permanência do 5º BPM','','Mensagem gerada automaticamente pelo SIGEP – Sistema Integrado de Gestão da Permanência.'].join('\n');
  return {destinatario:'p3_5bpm@pm.ms.gov.br',remetente:'bpmcoxim@gmail.com',assunto,corpo};
 }
 function digestPdf13_(blob){return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,pdfBytes13_(blob)));}
