@@ -107,11 +107,12 @@ function campoIdentificacaoPreCadastro(el){
   return Boolean(el&&(/^(pn|pd|pc|pg)-0$/.test(el.id||'')||$('preCadastroNomeWrap')?.contains(el)));
 }
 function salvarPreCadastroDoFormulario(){
-  if(tab!=='Pessoas'||!preCadastroRegistrar||!$('pn-0')||storageProblem||conflict)return;
+  if(tab!=='Pessoas'||!preCadastroRegistrar||!$('pn-0'))return;
+  if(storageProblem||conflict){const el=$('preCadastroStatus');if(el)el.textContent='Pré-cadastro não confirmado: confira o salvamento local.';return;}
   const read=k=>String($(k+'-0')?.value||'').trim();
   const item={nome:read('pn'),doc:read('pd'),cat:read('pc'),grad:read('pc')==='PM'?read('pg'):''};
   if(!item.nome||!item.doc||!item.cat||(item.cat==='PM'&&!item.grad))return;
-  captureDraft();if(!persist())return;
+  captureDraft();if(!persist()){const el=$('preCadastroStatus');if(el)el.textContent='Pré-cadastro não confirmado: falha no salvamento local.';return;}
   preCadastroRegistrar(item,true);
 }
 function finalizarIdentificacaoPreCadastro(event){
@@ -449,7 +450,13 @@ function previewHistory(index){
 }
 function hasDraft(){captureDraft();return tab==='Pessoas'?Boolean(drafts.Pessoas):tab==='Documentos'?Boolean(drafts.Documentos):false}
 document.addEventListener('input',()=>{captureDraft();save()});
-document.addEventListener('change',()=>{captureDraft();save()});
+document.addEventListener('change',e=>{
+  captureDraft();save();
+  if(tab==='Pessoas'&&e.target?.closest?.('#personForms')&&!campoIdentificacaoPreCadastro(e.target))salvarPreCadastroDoFormulario();
+});
+document.addEventListener('focusin',e=>{
+  if(tab==='Pessoas'&&e.target?.closest?.('#personForms')&&!campoIdentificacaoPreCadastro(e.target))salvarPreCadastroDoFormulario();
+});
 document.addEventListener('focusout',finalizarIdentificacaoPreCadastro);
 document.addEventListener('focusout',milFinish);
 function example(){if(!confirm('Substituir o rascunho por um exemplo fictício?'))return;drafts={Pessoas:null,Documentos:null};s={...blank(),num:'01',turno:'1',ini:'2026-12-28',hi:'08:00',fim:'2026-12-28',hf:'20:00',anterior:'Exemplo A',anteriorGrad:'Sd PM',anteriorMat:'000001',resp:'Exemplo B',respGrad:'Cb PM',respMat:'000000',prox:'Exemplo C',proxGrad:'3º Sgt PM',proxMat:'000002',mat:'Sem alteração.',pes:'Sem alteração.',alt:'Sem alteração.',rot:activities.map((a,i)=>({status:i===4?'NA':'C',obs:i===4?'Não aplicável ao período de teste.':''})),people:[{nome:'Visitante fictício',doc:'TESTE',cat:'V',placa:'',destino:'Administrativo / autorização fictícia',cracha:'03',entrada:'08:15',saida:'09:20',devolucao:'Sim',cadg:'Sem alterações',cadgObs:'',cadgHora:'28/12/2026 08:14 (teste)'}],docs:[{hora:'10:30',remetente:'Setor fictício',documento:'Ofício',protocolo:'TESTE/01',destino:'Administrativo',situacao:'Entregue'}]};save();render()}
