@@ -413,6 +413,7 @@ function clienteNuvemSIGEP_() {
   }
   function preNotify(){
     preStatus();if(typeof atualizarSugestoesPreCadastro==='function')atualizarSugestoesPreCadastro();
+    if(typeof milAtualizarAvisos13==='function')milAtualizarAvisos13();
   }
   const preInit=(async()=>{
     preLoadPending();
@@ -481,14 +482,22 @@ function clienteNuvemSIGEP_() {
   preCadastroExato13=preExact;
   preCadastroMilitares13=()=>preCombinedRows().filter(p=>p.cat==='PM').map(p=>({nome:p.nome,mat:p.doc,grad:p.grad||''}));
   preCadastroAtualizarStatus=preStatus;
+  preCadastroSituacao13=(p)=>{
+    const doc=preNorm(p.doc),nome=preNorm(p.nome),confirmed=preCatalog.rows.find(r=>r.doc===doc),pending=prePending.get(doc);
+    if([confirmed,pending].some(r=>r&&(preNorm(r.nome)!==nome||r.cat!=='PM')))return {estado:'erro',detalhe:'Matrícula associada a outra identificação. Confira os dados.'};
+    if(pending)return {estado:preError&&preLastDoc===doc?'erro':'ok',detalhe:preError&&preLastDoc===doc?'Salvo localmente; envio não confirmado. '+preError:'salvo neste navegador; envio ao Drive pendente.'};
+    if(confirmed)return {estado:'ok',detalhe:'confirmado no Drive.'};
+    if(preError&&preLastDoc===doc)return {estado:'erro',detalhe:preError};
+    return null;
+  };
   preCadastroRegistrar=(p,automatic=false)=>{
-    const item=preItem(p);if(!item){preLastDoc='';preLastName='';preError='Informe nome e documento válidos, usando dados fictícios na homologação.';preNotify();return;}
+    const item=preItem(p);if(!item){preLastDoc='';preLastName='';preError='Informe nome e documento válidos, usando dados fictícios na homologação.';preNotify();return false;}
     preLastDoc=item.doc;preLastName=preNorm(item.nome);
     // Documento é a chave: homônimos com documentos diferentes são pessoas distintas.
     const confirmed=preCatalog.rows.find(r=>r.doc===item.doc),pending=prePending.get(item.doc);
     const existing=confirmed||pending;
-    if(existing&&preNorm(existing.nome)!==preNorm(item.nome)){
-      preError='Documento já associado a outro nome. Confira os dados antes de continuar.';preNotify();return;
+    if(existing&&(preNorm(existing.nome)!==preNorm(item.nome)||item.cat==='PM'&&existing.cat!=='PM')){
+      preError='Documento já associado a outro nome. Confira os dados antes de continuar.';preNotify();return false;
     }
     // O preenchimento automático nunca modifica uma identificação já confirmada.
     if(automatic&&confirmed&&!pending){preError='';preNotify();return;}
@@ -498,8 +507,8 @@ function clienteNuvemSIGEP_() {
       const raw=JSON.stringify({...item,dueAt:Date.now()+PRE_SEND_DELAY});
       localStorage.setItem(prePrefix+item.doc,raw);
       if(localStorage.getItem(prePrefix+item.doc)!==raw)throw Error('Gravação local não confirmada.');
-      prePending.set(item.doc,item);preError='';preNotify();preSchedulePending();
-    }catch(e){preError='Entrada preservada, mas o pré-cadastro não foi salvo: '+e.message;preNotify();}
+      prePending.set(item.doc,item);preError='';preNotify();preSchedulePending();return true;
+    }catch(e){preError='Entrada preservada, mas o pré-cadastro não foi salvo: '+e.message;preNotify();return false;}
   };
   window.addEventListener('storage',e=>{if(e.key===null||e.key?.startsWith(prePrefix)){preLoadPending();preNotify();preSchedulePending();}});
   
@@ -1297,15 +1306,32 @@ function clienteNuvemSIGEP_() {
   function keyMilFields(form){
     const grad=keyField(form,'Posto / graduação — manual','',['',...visitorRankChoices]);
     const nome=keyField(form,'Nome completo'),mat=keyField(form,'Matrícula');
-    const results=document.createElement('div');results.className='field wide';form.append(results);
-    const update=(input,other,isName)=>{
-      results.replaceChildren();const q=input.value.trim();if(q.length<3)return;
-      const rows=milLocalSearch(q),exact=milLocalRows().filter(p=>milNorm(isName?p.nome:p.mat)===milNorm(q));
-      if(exact.length===1&&(!other.value.trim()||milNorm(other.value)===milNorm(isName?exact[0].mat:exact[0].nome))){other.value=isName?exact[0].mat:exact[0].nome;return;}
-      for(const p of rows){results.append(keyButton(p.nome+' · '+p.mat,()=>{nome.value=p.nome;mat.value=p.mat;results.replaceChildren();}));}
+    const aviso=document.createElement('small');aviso.setAttribute('role','status');aviso.setAttribute('aria-live','polite');nome.parentElement.append(aviso);
+    const results=document.createElement('div');results.className='field wide';results.setAttribute('aria-label','Sugestões de militares');
+    nome.parentElement.append(results);
+    let active=null,selected=null;
+    const showStatus=()=>milAviso13(aviso,nome.value,mat.value,grad.value);
+    const remember=()=>{if(nome.value.trim()&&mat.value.trim()&&grad.value)milLocalRemember({nome:nome.value,mat:mat.value,grad:grad.value});showStatus();};
+    const update=input=>{
+      active=input;results.replaceChildren();const q=input.value.trim();if(q.length<3)return;
+      for(const p of milLocalSearch(q)){
+        const btn=sigepCadastroSugestao13(p.nome,['Matrícula: '+p.mat,p.grad],()=>{
+          if((nome.value.trim()&&input===mat&&milNorm(nome.value)!==milNorm(p.nome)||mat.value.trim()&&input===nome&&milNorm(mat.value)!==milNorm(p.mat))&&!confirm('Substituir a identificação pelo cadastro selecionado?'))return;
+          nome.value=p.nome;mat.value=p.mat;selected=p;results.replaceChildren();active=null;showStatus();remember();
+        });
+        results.append(btn);
+      }
     };
-    nome.oninput=()=>update(nome,mat,true);mat.oninput=()=>update(mat,nome,false);
-    return ()=>{if(!nome.value.trim()||!mat.value.trim()||!grad.value)throw Error('Preencha nome, matrícula e posto/graduação.');return {nome:nome.value.trim(),matricula:mat.value.trim(),graduacao:grad.value};};
+    nome.oninput=()=>{if(selected&&milNorm(nome.value)!==milNorm(selected.nome)&&milNorm(mat.value)===milNorm(selected.mat))mat.value='';selected=null;showStatus();update(nome);};
+    mat.oninput=()=>{selected=null;showStatus();update(mat);};
+    grad.onchange=remember;
+    for(const input of [nome,mat])input.addEventListener('focusout',e=>{if([nome,mat,grad].includes(e.relatedTarget)||results.contains(e.relatedTarget))return;remember();});
+    const dialog=form.closest('dialog');
+    // O diálogo ainda não está no DOM durante setup; a referência é seu pai.
+    const refresh=()=>{if(form.isConnected){showStatus();if(active&&document.activeElement===active)update(active);}};
+    milModalAtualizar13=refresh;
+    (dialog||form.parentElement)?.addEventListener('close',()=>{if(milModalAtualizar13===refresh)milModalAtualizar13=null;},{once:true});
+    return ()=>{if(!nome.value.trim()||!mat.value.trim()||!grad.value)throw Error('Preencha nome, matrícula e posto/graduação.');remember();return {nome:nome.value.trim(),matricula:mat.value.trim(),graduacao:grad.value};};
   }
   function keyDataHoraIso13(data,hora){
     if(!/^\d{4}-\d{2}-\d{2}$/.test(data)||!/^\d{2}:\d{2}$/.test(hora))throw Error('Informe a data e o horário da retirada.');
