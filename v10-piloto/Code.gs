@@ -481,6 +481,7 @@ function doPost(e) {
       case 'listarLixeira': if(a.length!==1)throw new Error('Argumentos inválidos.');result=listarLixeira_(...a);break;
       case 'gerirHistorico': if(a.length!==8)throw new Error('Argumentos inválidos.');result=gerirHistorico_(...a);break;
       case 'lerHistorico': if(a.length!==2)throw new Error('Argumentos inválidos.');result=lerHistorico_(...a);break;
+      case 'listarPreCadastros': if(a.length!==1)throw Error('Argumentos inválidos.');result=listarPreCadastros_(...a);break;
       case 'buscarPreCadastro': if(a.length!==1)throw Error('Argumentos inválidos.');result=buscarPreCadastro_(...a);break;
       case 'salvarPreCadastro': if(a.length!==1)throw Error('Argumentos inválidos.');result=salvarPreCadastro_(...a);break;
       case 'lerNuvem': if(a.length!==0)throw new Error('Argumentos inválidos.');result=lerNuvem_();break;
@@ -865,9 +866,11 @@ function preCadastroDemo_(x){
 }
 function lerPreCadastros_(p){
   const f=arquivo_(p,SIGEP_PRE_ARQ);
-  if(!f)return {version:1,rows:[]};
+  if(!f)return {version:1,revision:0,rows:[]};
   const x=JSON.parse(f.getBlob().getDataAsString('UTF-8'));
   if(x.version!==1||!Array.isArray(x.rows)||x.rows.length>5000)throw Error('Banco de pré-cadastros incompatível. Preserve o arquivo.');
+  if(x.revision===undefined)x.revision=0;
+  if(!Number.isSafeInteger(x.revision)||x.revision<0)throw Error('Revisão do pré-cadastro inválida.');
   return x;
 }
 function salvarPreCadastro_(x){
@@ -880,6 +883,7 @@ function salvarPreCadastro_(x){
     if(i<0&&b.rows.length>=5000)throw Error('Limite do banco de demonstração atingido.');
     const row={...item,updatedAt:new Date().toISOString()};
     if(i>=0)b.rows[i]=row;else b.rows.push(row);
+    b.revision++;
     json_(p,SIGEP_PRE_ARQ,b);
     return {saved:true,existing:i>=0};
   });
@@ -891,5 +895,16 @@ function buscarPreCadastro_(query){
   return exclusivo_(()=>{
     const p=pastas_()[0],rows=lerPreCadastros_(p).rows.map(preCadastroDemo_).filter(r=>preNorm_(r.nome).includes(q)||r.doc.includes(q)).sort((a,b)=>a.nome.localeCompare(b.nome));
     return {rows:rows.slice(0,20),total:rows.length};
+  });
+}
+
+// Sincroniza a cópia local do catálogo fictício, uma vez por ciclo.
+function listarPreCadastros_(revision){
+  verificarConta_(false);
+  if(!Number.isSafeInteger(revision)||revision< -1)throw Error('Revisão do catálogo inválida.');
+  return exclusivo_(()=>{
+    const p=pastas_()[0],b=lerPreCadastros_(p);
+    if(revision===b.revision)return {version:1,revision:b.revision,unchanged:true};
+    return {version:1,revision:b.revision,rows:b.rows.map(preCadastroDemo_)};
   });
 }
