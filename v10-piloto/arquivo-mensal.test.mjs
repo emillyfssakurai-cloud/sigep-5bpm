@@ -19,7 +19,7 @@ function testarArquivoMensal(source){
   }
   const root=folder('TESTE SIGEP 13'),props=new Map([['SIGEP_TEST_FOLDER_ID',root.getId()],['SIGEP_OWNER_EMAIL','teste@example.invalid']]);
   const env={CacheService:{getScriptCache:()=>cache},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)||null,setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)})},Session:{getEffectiveUser:()=>({getEmail:()=>'teste@example.invalid'}),getActiveUser:()=>({getEmail:()=>'teste@example.invalid'})},DriveApp:{getFolderById:id=>folders.get(id),continueFileIterator:token=>iter(continuations.get(token)||[])},LockService:{getScriptLock:()=>({waitLock:()=>{if(locked)throw Error('lock ocupado');locked=true},releaseLock:()=>{locked=false}})},Utilities:{newBlob:blob,base64Decode:s=>s.split(',').map(Number),base64Encode:x=>JSON.stringify(x),computeDigest:(_a,b)=>b,DigestAlgorithm:{SHA_256:'simulado'},formatDate:(d,z,f)=>f==='yyyy-MM'?d.toISOString().slice(0,7):f==='yyyy'?d.toISOString().slice(0,4):calendarDay,getUuid:()=>String(++seq)},ScriptApp:{getProjectTriggers:()=>triggers.slice(),deleteTrigger:t=>{const i=triggers.indexOf(t);if(i>=0)triggers.splice(i,1)},WeekDay:{SUNDAY:'SUNDAY'},newTrigger:name=>{const item={getHandlerFunction:()=>name};const b={timeBased:()=>b,everyDays:n=>{item.days=n;return b},atHour:h=>{item.hour=h;return b},inTimezone:z=>{item.zone=z;return b},onWeekDay:d=>{item.weekday=d;return b},create:()=>{triggers.push(item);return item}};return b}},console:{log:()=>{}}};
-  const api=new Function(...Object.keys(env),source+'\nreturn {chaves13Ler_,chaves13Resumo_,sigepEpoch_,configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_,listarRecentes_,reconstruirRecentesSIGEP,limparCacheHistoricoSIGEP,consultarCacheHistorico_,mesclarNuvem_,gerirHistorico_,listarLixeira_,lerGestao_,pastaGestao_,backupMensalSIGEP_,limpezaSIGEP_,ativarBackupsSIGEP12,sigepNormalize_,salvarPreCadastro_,buscarPreCadastro_,lerPreCadastros_,listarPreCadastros_,catalogoHistorico_};')(...Object.values(env));
+  const api=new Function(...Object.keys(env),source+'\nreturn {chaves13Operar_,chaves13Consultar_,chaves13Historico_,chaves13Ler_,chaves13Resumo_,sigepEpoch_,configurarSIGEP,pastas_,lerEstado_,lerNuvem_,salvarNuvem_,encerrarNuvem_,backupDiarioSIGEP_,arquivo_,json_,migrarHistoricoMensalSIGEP,listarMeses_,buscarHistorico_,lerHistorico_,pastaMes_,listarRecentes_,reconstruirRecentesSIGEP,limparCacheHistoricoSIGEP,consultarCacheHistorico_,mesclarNuvem_,gerirHistorico_,listarLixeira_,lerGestao_,pastaGestao_,backupMensalSIGEP_,limpezaSIGEP_,ativarBackupsSIGEP12,sigepNormalize_,salvarPreCadastro_,buscarPreCadastro_,lerPreCadastros_,listarPreCadastros_,catalogoHistorico_};')(...Object.values(env));
   const encerrar=api.encerrarNuvem_;
   api.encerrarNuvem_=(snapshot,rev,id,nome,word,pdf)=>{
     const n=api.lerEstado_(api.pastas_()[0]);
@@ -347,6 +347,30 @@ function testarArquivoMensal(source){
     assert(api.buscarPreCadastro_(a.doc).total===1,'Busca geral retornou militar de catálogo reservado');
     let rejected=false;try{api.salvarPreCadastro_({...a,grupo:'permanencia',nome:'Outro militar'})}catch(_){rejected=true}
     assert(rejected,'Duplicidade dentro do mesmo grupo aceita');
+  });
+
+  run('Chaves: lotes, retry, continuidade, devolução, retificação e índice',()=>{
+    const n=api.lerNuvem_(),serviceId=api.sigepEpoch_(n.snapshot),em=new Date().toISOString();
+    const cad={opId:'teste-chave-cadastro-001',tipo:'cadastrar',serviceId,v14:true,viatura:{id:'teste-chave-vtr-001',placa:'FIC-1234',modelo:'Modelo fictício',rodas:'4',vinculo:'bpm'}};
+    const ret={opId:'teste-chave-retirada-001',tipo:'retirar',serviceId,v14:true,viaturaId:cad.viatura.id,nome:'Pessoa fictícia',setor:'',obs:'Observação fictícia',localizacaoInicial:true,em};
+    const lote=api.chaves13Operar_([cad,ret]);assert(!lote.erro&&lote.resultados.length===2&&lote.painel.abertos.length===1,'lote incompleto '+lote.erro);
+    const repeat=api.chaves13Operar_([cad,ret]);assert(repeat.revision===lote.revision&&repeat.resultados.every(x=>x.alreadyApplied),'repetição duplicou');
+    const dup=api.chaves13Operar_([{...ret,opId:'teste-chave-retirada-002'}]);assert(dup.erro&&dup.revision===lote.revision,'retirada duplicada aceita');
+    const d=api.chaves13Operar_([{...cad,opId:'teste-chave-cadastro-002',viatura:{...cad.viatura,id:'teste-chave-vtr-002',placa:'FIC1234'}}]);assert(d.erro&&d.revision===lote.revision,'placa duplicada aceita');
+    const panel=api.chaves13Consultar_();assert(panel.schemaChaves===14&&panel.abertos[0].retirada.obs==='Observação fictícia','painel sem dados');
+    const e=entry('2027-04-07',1001),next=snap(state('2027-04-08',1002),[e]);
+    api.encerrarNuvem_(next,n.revision,e.id,'Teste-chave.docx','80,75,3,4,1');
+    const current=api.chaves13Consultar_();assert(current.serviceId!==serviceId&&current.abertos.some(x=>x.id===ret.opId),'chave sumiu após encerrar');
+    const dev={opId:'teste-chave-devolucao-001',tipo:'devolver',serviceId:current.serviceId,v14:true,protocoloId:ret.opId,nomeDevolucao:'Pessoa que devolveu',em:new Date().toISOString()};
+    const devolucao=api.chaves13Operar_([dev]);assert(!devolucao.erro&&devolucao.painel.abertos.length===0&&devolucao.painel.movimentos[0].nomeDevolucao===dev.nomeDevolucao,'devolução inválida '+devolucao.erro);
+    const repetida=api.chaves13Operar_([{...dev,opId:'teste-chave-devolucao-002'}]);assert(repetida.erro&&repetida.revision===devolucao.revision,'devolução duplicada aceita');
+    const rows=api.chaves13Historico_({q:'FIC-1234'}).rows;assert(rows.length===2&&rows.every(x=>x.nomeDevolucao===dev.nomeDevolucao&&x.situacao==='Devolvida'),'índice não atualizado');
+    assert(devolucao.painel.sugestoes.nomes.includes(dev.nomeDevolucao),'autocomplete incompleto');
+    const row=devolucao.painel.movimentos[0];
+    const corrigido=api.chaves13Operar_([{opId:'teste-chave-retificacao-001',tipo:'retificar',serviceId:current.serviceId,v14:true,protocoloId:row.protocoloId,baseVersao:row.versao,motivo:'Teste',alteracoes:{nome:'Nome corrigido',obs:'Observação corrigida'}}]);
+    assert(!corrigido.erro,'retificação falhou '+corrigido.erro);
+    const bank=api.chaves13Ler_(p[0]),audit=bank.auditoria.find(x=>x.opId==='teste-chave-retificacao-001');assert(audit.original.retirada.militar.nome==='Pessoa fictícia','original perdido');
+    assert(api.chaves13Historico_({q:'Nome corrigido'}).rows.length===2,'índice não retificado');
   });
   return report;
 }
