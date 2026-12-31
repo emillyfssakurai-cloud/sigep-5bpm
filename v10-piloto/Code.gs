@@ -1,7 +1,10 @@
 // SIGEP 11 — publicação direta para demonstração. Somente dados fictícios.
 const CONTA_SIGEP = String(PropertiesService.getScriptProperties().getProperty('SIGEP_OWNER_EMAIL') || '').toLowerCase();
 const PASTAS_SIGEP = ['01 – Serviço em andamento','02 – Histórico de serviços encerrados','03 – Partes Diárias – Word','04 – Backups de segurança'];
-const NOME_RAIZ = 'TESTE SIGEP 13';
+const SIGEP_AMBIENTE = 'homologacao';
+const NOME_RAIZ = SIGEP_AMBIENTE==='producao'?'SIGEP – 5º BPM':'TESTE SIGEP 13';
+const SIGEP_RAIZ_PROP = SIGEP_AMBIENTE==='producao'?'SIGEP_FROTA_PRODUCAO_RAIZ_ID':'SIGEP_TEST_FOLDER_ID';
+function sigepPropAmbiente_(k){return SIGEP_AMBIENTE==='producao'?k+'_PRODUCAO':k;}
 const ESTADO_ARQ = 'estado-atual.json';
 
 function verificarConta_(interativo) {
@@ -18,15 +21,24 @@ function pasta_(pai, nome) {
   if (itens.hasNext()) throw new Error('Pastas duplicadas: ' + nome);
   return item;
 }
+function conferirProducaoSIGEP14(){
+ verificarConta_(true);
+ if(SIGEP_AMBIENTE!=='producao')throw Error('Use o código gerado para produção.');
+ const p=pastas_(),b=chaves13Ler_(p[0]),a=lerEstado_(p[0]);
+ const r={ambiente:SIGEP_AMBIENTE,viaturas:b.viaturas.length,quatroRodas:b.viaturas.filter(v=>v.rodas==='4').length,duasRodas:b.viaturas.filter(v=>v.rodas==='2').length,revision:b.revision,servicoPreservado:!!a.snapshot};console.log(JSON.stringify(r));return r;
+}
 function configurarSIGEP() {
   verificarConta_(true);
   const raiz = raizTeste_();
-  const ids = PASTAS_SIGEP.map(n => pasta_(raiz,n).getId());
-  PropertiesService.getScriptProperties().setProperty('SIGEP_PASTAS', JSON.stringify(ids));
+  const dirs = PASTAS_SIGEP.map(n => SIGEP_AMBIENTE==='producao'?pastaExistente_(raiz,n):pasta_(raiz,n));
+  if(SIGEP_AMBIENTE==='producao'&&dirs.some(p=>!p||p.getSharingAccess()!==DriveApp.Access.PRIVATE))throw Error('Confira as quatro pastas privadas existentes.');
+  const ids=dirs.map(p=>p.getId());
+  if(SIGEP_AMBIENTE==='producao'){const banco=chaves13Ler_(dirs[0]);if(!banco.viaturas.length)throw Error('Banco de viaturas ainda não localizado.');lerEstado_(dirs[0]);}
+  PropertiesService.getScriptProperties().setProperty(sigepPropAmbiente_('SIGEP_PASTAS'), JSON.stringify(ids));
   console.log('Estrutura confirmada: ' + raiz.getUrl());
 }
 function pastas_() {
-  const raw = PropertiesService.getScriptProperties().getProperty('SIGEP_PASTAS');
+  const raw = PropertiesService.getScriptProperties().getProperty(sigepPropAmbiente_('SIGEP_PASTAS'));
   if (!raw) throw new Error('Execute configurarSIGEP primeiro.');
   const ids = JSON.parse(raw);
   if (!Array.isArray(ids) || ids.length !== 4) throw new Error('Configuração de pastas inválida.');
@@ -34,7 +46,8 @@ function pastas_() {
   return ids.map((id,i) => {
     const p = DriveApp.getFolderById(id);
     const pais = p.getParents();
-    if (p.getName() !== PASTAS_SIGEP[i] || !pais.hasNext() || pais.next().getId() !== raiz.getId()) throw new Error('Pasta fora do ambiente de teste.');
+    if (p.getName() !== PASTAS_SIGEP[i] || !pais.hasNext() || pais.next().getId() !== raiz.getId()) throw new Error('Pasta fora do ambiente autorizado.');
+    if(SIGEP_AMBIENTE==='producao'&&p.getSharingAccess()!==DriveApp.Access.PRIVATE)throw Error('Pasta institucional não privada.');
     return p;
   });
 }
@@ -445,8 +458,8 @@ function backupDiarioSIGEP_() {
     const dia = Utilities.formatDate(new Date(),'America/Campo_Grande','yyyy-MM-dd');
     const g=lerGestao_(p[1]),props=PropertiesService.getScriptProperties(),manifesto=chaves13Manifesto_(p[0]),pre=lerPreCadastros_(p[0]);
     const chaves=manifesto||chaves13Ler_(p[0]),marca=atual.revision+':'+g.revision+':'+chaves.revision+':'+pre.revision+(manifesto?':seg2':'');
-    const anterior=props.getProperty('SIGEP_BACKUP_INCREMENTAL_FILE');
-    if(props.getProperty('SIGEP_BACKUP_INCREMENTAL_REV')===marca&&anterior&&arquivo_(p[3],anterior)&&(!manifesto||chaves13BackupDiarioPresente_(p[3],anterior,chaves.revision))){console.log('Backup diário: nenhuma alteração nova.');return;}
+    const anterior=props.getProperty(sigepPropAmbiente_('SIGEP_BACKUP_INCREMENTAL_FILE'));
+    if(props.getProperty(sigepPropAmbiente_('SIGEP_BACKUP_INCREMENTAL_REV'))===marca&&anterior&&arquivo_(p[3],anterior)&&(!manifesto||chaves13BackupDiarioPresente_(p[3],anterior,chaves.revision))){console.log('Backup diário: nenhuma alteração nova.');return;}
     const nome = 'backup-'+dia+'-r'+atual.revision+(g.revision?'-g'+g.revision:'')+'-k'+chaves.revision+'-p'+pre.revision+(manifesto?'-seg2':'')+'.json';
     let dados;
     if(manifesto){
@@ -455,7 +468,7 @@ function backupDiarioSIGEP_() {
       dados={...atual,gestao:g,chaves:ref,preCadastro:pre};
     }else dados={...atual,gestao:g,chaves,preCadastro:pre};
     gravarImutavel_(p[3],nome,Utilities.newBlob(JSON.stringify(dados),'application/json',nome));
-    props.setProperty('SIGEP_BACKUP_INCREMENTAL_REV',marca);props.setProperty('SIGEP_BACKUP_INCREMENTAL_FILE',nome);
+    props.setProperty(sigepPropAmbiente_('SIGEP_BACKUP_INCREMENTAL_REV'),marca);props.setProperty(sigepPropAmbiente_('SIGEP_BACKUP_INCREMENTAL_FILE'),nome);
     console.log('Backup confirmado: '+nome);
   });
 }
@@ -468,6 +481,7 @@ function ativarBackupDiarioSIGEP() {
 }
 function testarSIGEP() {
   verificarConta_(true);
+  if(SIGEP_AMBIENTE==='producao')throw Error('Teste de gravação permitido somente na homologação.');
   const p = pastas_();
   const nome = 'TESTE-SIGEP-'+Utilities.getUuid()+'.json';
   const texto = JSON.stringify({teste:true,mensagem:'Registro fictício, sem dados reais'});
@@ -484,10 +498,12 @@ function testarSIGEP() {
 
 
 function raizTeste_() {
-  const id = PropertiesService.getScriptProperties().getProperty('SIGEP_TEST_FOLDER_ID');
-  if (!id) throw new Error('Configure SIGEP_TEST_FOLDER_ID.');
+  const props=PropertiesService.getScriptProperties(),id=props.getProperty(SIGEP_RAIZ_PROP);
+  if(!id)throw Error('Configure '+SIGEP_RAIZ_PROP+'.');
+  if(SIGEP_AMBIENTE==='producao'&&id===props.getProperty('SIGEP_TEST_FOLDER_ID'))throw Error('Produção não pode usar a raiz de homologação.');
   const p = DriveApp.getFolderById(id);
   if (p.getName() !== NOME_RAIZ) throw new Error('A pasta deve chamar-se exatamente '+NOME_RAIZ+'.');
+  if(SIGEP_AMBIENTE==='producao'&&p.getSharingAccess()!==DriveApp.Access.PRIVATE)throw Error('A raiz institucional precisa ser privada.');
   return p;
 }
 function resposta_(obj) { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
@@ -524,6 +540,7 @@ function doPost(e) {
     body=JSON.parse(envelope.payload);
   }catch(_){return resposta_({ok:false,error:'Acesso negado'});}
   try{
+    if((body.ambiente||'homologacao')!==SIGEP_AMBIENTE)throw Error('Ambiente diferente. Recarregue o SIGEP; o rascunho anterior permanece preservado.');
     const a=body.args;
     if(!Array.isArray(a))throw new Error('Argumentos inválidos.');
     let result;
@@ -556,7 +573,7 @@ function doPost(e) {
       case 'encerrarNuvem': if(a.length!==5&&a.length!==6)throw new Error('Argumentos inválidos.');result=encerrarNuvem_(...a);break;
       default:throw new Error('Operação não permitida.');
     }
-    return resposta_({ok:true,mode:'piloto',result});
+    return resposta_({ok:true,mode:'piloto',ambiente:SIGEP_AMBIENTE,result});
   }catch(err){return resposta_({ok:false,mode:'piloto',error:String(err.message||err)});}
 }
 
@@ -838,7 +855,7 @@ function ativarBackupsSIGEP12(){
 function backupMensalSIGEP_(){
   verificarConta_(false);
   const props=PropertiesService.getScriptProperties(),now=new Date(),day=Utilities.formatDate(now,SIGEP_FUSO_BACKUP,'yyyy-MM-dd');
-  const pendingKey='SIGEP_BACKUP_MENSAL_PENDENTE',leaseKey='SIGEP_BACKUP_MENSAL_LEASE';
+  const pendingKey=sigepPropAmbiente_('SIGEP_BACKUP_MENSAL_PENDENTE'),leaseKey=sigepPropAmbiente_('SIGEP_BACKUP_MENSAL_LEASE');
   let month=props.getProperty(pendingKey);
   if(!month&&day.slice(8)!=='01')return;
   if(!month)month=day.slice(0,7);
@@ -922,7 +939,7 @@ function limpezaSIGEP_(){
       if(pattern.test(f.getName()))snapshots.push(f);
     }
     snapshots.sort((a,b)=>b.getLastUpdated().getTime()-a.getLastUpdated().getTime()||b.getName().localeCompare(a.getName()));
-    const pointer=PropertiesService.getScriptProperties().getProperty('SIGEP_BACKUP_INCREMENTAL_FILE');
+    const pointer=PropertiesService.getScriptProperties().getProperty(sigepPropAmbiente_('SIGEP_BACKUP_INCREMENTAL_FILE'));
     const ref=snapshots.find(f=>f.getName()===pointer)||snapshots[0];
     if(!ref)return 0;
     try{
@@ -1094,6 +1111,7 @@ function chaves13PreFrotaValidar_(x){
 }
 function chaves13PreFrota_(){
  verificarConta_(false);
+ if(SIGEP_AMBIENTE==='producao')return {rows:[],configurado:false};
  return exclusivo_(()=>{
   const id=PropertiesService.getScriptProperties().getProperty('SIGEP_FROTA_PRECADASTRO_FILE_ID');
   if(!id)return {rows:[],configurado:false};
