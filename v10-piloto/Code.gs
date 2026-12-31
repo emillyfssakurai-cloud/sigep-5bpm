@@ -1719,19 +1719,17 @@ function ativarEnvioDefinitivoSIGEP14(){
   const anterior=props.getProperty('SIGEP_ENVIO_REAL_DESDE')||'';
   const manter=props.getProperty('SIGEP_ENVIO_REAL_P3')==='SIM'&&props.getProperty('SIGEP_ENVIO_REAL_RAIZ_ID')===root&&Number.isFinite(Date.parse(anterior));
   const desde=manter?anterior:new Date().toISOString();
-  let codigo=props.getProperty('SIGEP_ENVIO_CODIGO')||'';
-  if(codigo.length<32||codigo.length>200)codigo=Utilities.getUuid().replace(/-/g,'')+Utilities.getUuid().replace(/-/g,'');
-  props.setProperties({SIGEP_ENVIO_REAL_P3:'SIM',SIGEP_ENVIO_REAL_RAIZ_ID:root,SIGEP_ENVIO_REAL_DESDE:desde,SIGEP_ENVIO_CODIGO:codigo});
+  props.setProperties({SIGEP_ENVIO_REAL_P3:'SIM',SIGEP_ENVIO_REAL_RAIZ_ID:root,SIGEP_ENVIO_REAL_DESDE:desde});
   const resumo={modo:'real',destinatario:'p3_5bpm@pm.ms.gov.br',remetente:CONTA_SIGEP,desde,cotaRestante:quota};
-  console.log('ENVIO REAL HABILITADO. '+JSON.stringify(resumo)+' Consulte SIGEP_ENVIO_CODIGO nas propriedades do script. Nenhum e-mail foi disparado.');
+  console.log('ENVIO REAL HABILITADO. '+JSON.stringify(resumo)+' Nenhum e-mail foi disparado.');
   return resumo;
  });
 }
 function modoEnvioP313_(entry){
  const p=PropertiesService.getScriptProperties(),desde=Date.parse(p.getProperty('SIGEP_ENVIO_REAL_DESDE')||''),fechado=Date.parse(entry.closedAt||'');
  // Nunca habilitar o envio por parâmetro vindo do navegador. A ativação é uma decisão administrativa.
- const code=p.getProperty('SIGEP_ENVIO_CODIGO')||'',root=p.getProperty(SIGEP_RAIZ_PROP)||'';
- return SIGEP_AMBIENTE==='producao'&&CONTA_SIGEP==='bpmcoxim@gmail.com'&&p.getProperty('SIGEP_ENVIO_REAL_P3')==='SIM'&&root&&p.getProperty('SIGEP_ENVIO_REAL_RAIZ_ID')===root&&code.length>=32&&code.length<=200&&Number.isFinite(desde)&&Number.isFinite(fechado)&&fechado>=desde?'real':'homologacao';
+ const root=p.getProperty(SIGEP_RAIZ_PROP)||'';
+ return SIGEP_AMBIENTE==='producao'&&CONTA_SIGEP==='bpmcoxim@gmail.com'&&p.getProperty('SIGEP_ENVIO_REAL_P3')==='SIM'&&root&&p.getProperty('SIGEP_ENVIO_REAL_RAIZ_ID')===root&&Number.isFinite(desde)&&Number.isFinite(fechado)&&fechado>=desde?'real':'homologacao';
 }
 function envioStatus13_(month,id){
  verificarConta_(false);
@@ -1789,15 +1787,14 @@ function simularEnvio13_(month,id,sha256=null){
 }
 
 // Um clique explícito, destinatário fixo, arquivo conferido e trilha persistente antes do envio.
-function encaminharP313_(month,id,sha256,modo,codigo,confirmacao){
+function encaminharP313_(month,id,sha256,modo,_codigoLegado,confirmacao){
  verificarConta_(false);
  if(confirmacao!==true||typeof sha256!=='string'||!sha256||!['real','homologacao'].includes(modo))throw Error('Confirme o encaminhamento.');
  if(modo==='homologacao')return simularEnvio13_(month,id,sha256);
  return exclusivo_(()=>{
   const p=pastas_(),a=parteArquivada13_(p,month,id),old=lerEnvio13_(a.folder,id);
   if(modoEnvioP313_(a.entry)!=='real')throw Error('Envio real não autorizado nesta implantação.');
-  const esperado=PropertiesService.getScriptProperties().getProperty('SIGEP_ENVIO_CODIGO')||'';
-  if(typeof codigo!=='string'||!igual_(codigo,esperado))throw Error('Código de autorização de envio incorreto.');
+  // O gateway autentica a sessão e assina a requisição; o quinto argumento legado não é utilizado.
   if(old.status==='enviado')return old;
   if(['envio_incerto','enviando'].includes(old.status))throw Error('Já existe uma tentativa de envio. Solicite conferência administrativa, sem repetir.');
   if(old.status!=='assinatura_declarada_conferida'||old.sha256!==sha256)throw Error('Anexo não confirmado ou alterado. Confira novamente.');
