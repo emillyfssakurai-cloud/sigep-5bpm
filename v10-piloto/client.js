@@ -1871,8 +1871,7 @@ function clienteNuvemSIGEP_() {
       const suggestions=keySearchSuggestions13(all,openMap,keySearch,!!view);
       const sug=document.createElement('div');sug.className='k13-suggestions';sug.setAttribute('aria-label','Sugestões de viaturas');
       for(const v of suggestions){
-        const p=openMap.get(v.id),desc=p?[keyResponsavel(p),p.retirada.setor].filter(Boolean).join(' · '):'';
-        const bt=keyButton(v.placa.replace(/^([A-Z]{3})([0-9][A-Z0-9][0-9]{2})$/,'$1-$2')+' · '+v.modelo+(desc?' · '+desc:''),()=>{
+        const bt=keyButton(v.placa.replace(/^([A-Z]{3})([0-9][A-Z0-9][0-9]{2})$/,'$1-$2')+' · '+v.modelo,()=>{
           keySelectedId=v.id;keySearch=v.placa;keyRodasFiltro13=keyCategoria13(v);keySituacaoFiltro13='';keyDraw();$('chaves13Busca')?.focus();
         });sug.append(bt);
       }
