@@ -372,6 +372,13 @@ function testarArquivoMensal(source){
     const bank=api.chaves13Ler_(p[0]),audit=bank.auditoria.find(x=>x.opId==='teste-chave-retificacao-001');assert(audit.original.retirada.militar.nome==='Pessoa fictícia','original perdido');
     assert(api.chaves13Historico_({q:'Nome corrigido'}).rows.length===2,'índice não retificado');
   });
+  run('Chaves: identificação livre e preservação da grafia, sem duplicidades',()=>{
+    const serviceId=api.chaves13Consultar_().serviceId;
+    const base={tipo:'cadastrar',serviceId,v14:true,viatura:{id:'teste-chave-livre-001',placa:'VTR12345',modelo:'66536',rodas:'2',vinculo:'bpm'},opId:'teste-chave-livre-cad-001'};
+    const r=api.chaves13Operar_([base]);assert(!r.erro&&r.painel.viaturas.some(v=>v.placa==='VTR12345'),'identificação livre recusada');
+    const a=api.chaves13Operar_([{...base,opId:'teste-chave-livre-cad-002',viatura:{...base.viatura,id:'teste-chave-livre-002',placa:'Viatura de teste / 99'}}]);assert(!a.erro&&a.painel.viaturas.some(v=>v.placa==='Viatura de teste / 99'),'texto livre não preservado');
+    const d=api.chaves13Operar_([{...base,opId:'teste-chave-livre-cad-003',viatura:{...base.viatura,id:'teste-chave-livre-003',placa:'vtr-12345'}}]);assert(d.erro&&d.revision===a.revision,'duplicidade aceita');
+  });
   return report;
 }
 
