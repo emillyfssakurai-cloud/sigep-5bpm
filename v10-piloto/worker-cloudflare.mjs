@@ -43,7 +43,9 @@ async function google(env,body){
   if(!r.ok)throw Error("Google indisponível");
   const data=await r.json();
   if(data.mode!=="piloto"||data.ok!==true)return {ok:false,error:data.mode==="piloto"&&typeof data.error==="string"?data.error:"Resposta do piloto não confirmada."};
-  return {ok:true,mode:"piloto",result:data.result};
+  const ambiente=data.ambiente||"homologacao";
+  if(ambiente!==(body.ambiente||"homologacao"))return {ok:false,error:"Ambiente da nuvem diferente. Atualize o SIGEP."};
+  return {ok:true,mode:"piloto",ambiente,result:data.result};
 }
 // A resposta contém os bytes originais do PDF, sem link público do Drive.
 export function cartilhaResponse(data,download=false){
@@ -87,11 +89,11 @@ export default {
     // Executado somente após a verificação da sessão acima.
     if(url.pathname==="/apoio/cartilha-copom.pdf"){
       if(request.method!=="GET")return reply("Método não permitido.",405);
-      try{return cartilhaResponse(await google(env,{method:"cartilha13",args:[]}),url.searchParams.get("download")==="1");}
+      try{return cartilhaResponse(await google(env,{method:"cartilha13",args:[],ambiente:env.SIGEP_AMBIENTE||"homologacao"}),url.searchParams.get("download")==="1");}
       catch{return reply("Não foi possível consultar a cartilha no Drive. Tente novamente.",502);}
     }
     if(url.pathname==="/teste"&&request.method==="GET"){
-      try{const result=await google(env,{method:"lerNuvem",args:[]});return result.ok?reply("SIGEP 13 — Conexão com Google Drive confirmada!"):reply("Conexão não confirmada.",502);}
+      try{const result=await google(env,{method:"lerNuvem",args:[],ambiente:env.SIGEP_AMBIENTE||"homologacao"});return result.ok?reply("SIGEP 13 — Conexão com Google Drive confirmada!"):reply("Conexão não confirmada.",502);}
       catch{return reply("Falha na conexão com Google Drive.",502);}
     }
     if((url.pathname==="/"||url.pathname==="/index.html")&&request.method==="GET"){
