@@ -1411,7 +1411,7 @@ function clienteNuvemSIGEP_() {
   let keyRecent=loadRecentKeys(),keyFleet=keyLoadFleet(),keySelectedId='',keyHistoryOpen=false;
   let keyCached=keyLoadPanel13();
   let keyRodasFiltro13='4',keySituacaoFiltro13='',keyRetiradaDraft13=null;const keyExpanded13=new Set();
-  const KEY_SEND_DELAY13=600000;let keyArea14='controle',keyDevDraft14=null,keyHistorySituation14='',keyInicio14='',keyFim14='',keyLastAttempt14=0,keyRejected14='';
+  const KEY_SEND_DELAY13=600000;let keyArea14='controle',keyHistorySituation14='',keyInicio14='',keyFim14='',keyLastAttempt14=0,keyRejected14='';
   let keyChannel14=null;try{if(typeof BroadcastChannel==='function'){keyChannel14=new BroadcastChannel(STORAGE_KEY+'-chaves-atualizacoes');keyChannel14.onmessage=()=>keyReloadCache14();}}catch(_){}
   function keyStoreRecent(rows){
     // Cópia reduzida para exibição. Não contém matrícula nem estado autoritativo.
@@ -1592,7 +1592,6 @@ function clienteNuvemSIGEP_() {
     const queue=keyQueue();
     if(['cadastrar','editar'].includes(tipo)){const v=fields.viatura||{},placa=keyPlateNorm(v.placa);if(!/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(placa)||!String(v.modelo||'').trim()||!['4','2'].includes(String(v.rodas)))throw Error('Confira placa, modelo e categoria.');if(keyView13(queue).viaturas.some(x=>x.id!==v.id&&keyPlateNorm(x.placa)===placa))throw Error('Placa já cadastrada.');}
     if(tipo==='retirar'&&!String(fields.nome||'').trim())throw Error('Informe quem retirou.');
-    if(tipo==='devolver'&&!String(fields.nomeDevolucao||'').trim())throw Error('Informe quem devolveu.');
     if(tipo==='inativar'&&keyView13(queue).abertos.some(p=>p.viaturaId===fields.viaturaId))throw Error('Registre a devolução antes de desativar.');
     if(tipo==='retificar'&&queue.some(r=>r.op.tipo==='retificar'&&r.op.protocoloId===fields.protocoloId))throw Error('Já existe retificação pendente para esse protocolo.');
     if(['retirar','devolver','conferir'].includes(tipo)){
@@ -1692,7 +1691,7 @@ function clienteNuvemSIGEP_() {
     for(const v of [...options.values()].sort((a,b)=>a.localeCompare(b,'pt-BR'))){const o=document.createElement('option');o.value=v;list.append(o);}
   }
   function keyMovimento(v,inicial=false){
-    keyDevDraft14=null;keyRetiradaDraft13={id:v.id,inicial,nome:'',setor:'',obs:'',erro:'',saving:false};
+    keyRetiradaDraft13={id:v.id,inicial,nome:'',setor:'',obs:'',erro:'',saving:false};
     keyDraw();$('chaves13RetNome')?.focus();
   }
   function keySituacao13(v,p,known,local){
@@ -1730,16 +1729,6 @@ function clienteNuvemSIGEP_() {
     };
     container.append(form);
   }
-  function keyDevolver14(v,p){keyDevDraft14={id:v.id,protocoloId:p.id,nome:'',erro:''};keyRetiradaDraft13=null;keyDraw();$('chaves14DevNome')?.focus();}
-  function keyInlineDevolucao14(v,p,container){
-    const draft=keyDevDraft14;if(!draft||draft.id!==v.id||draft.protocoloId!==p?.id)return;
-    const form=document.createElement('form');form.className='k13-ret-form';
-    const nome=keyField(form,'Nome de quem devolveu',draft.nome);nome.id='chaves14DevNome';nome.required=true;nome.maxLength=120;nome.oninput=()=>draft.nome=nome.value;keyLocationSuggest(form,nome,'nome');
-    const msg=keyText('small',draft.erro);msg.className='k13-error';form.append(msg);
-    const actions=document.createElement('div');actions.className='k13-buttons';const ok=keyText('button','Confirmar devolução');ok.type='submit';ok.className='k13-green';actions.append(ok,keyButton('Cancelar',()=>{keyDevDraft14=null;keyDraw();}));form.append(actions);
-    form.onsubmit=async e=>{e.preventDefault();if(!nome.value.trim()||draft.saving)return;draft.saving=true;ok.disabled=true;try{await keyEnqueue('devolver',{protocoloId:p.id,nomeDevolucao:nome.value.trim()});keyRememberLocation(nome.value.trim(),'');keyDevDraft14=null;}catch(err){draft.erro=String(err.message||err);}finally{draft.saving=false;keyDraw();}};
-    container.append(form);
-  }
   function keyStamp(value){return new Date(value).toLocaleString('pt-BR',{timeZone:'America/Campo_Grande'});}
   function keyResponsavel(p){const m=p.retirada.militar||{};return [m.graduacao,m.nome].filter(Boolean).join(' ');}
   function keyLocalizacao(p){return p.retirada.setor?'Setor: '+p.retirada.setor:p.retirada.finalidade?'Setor não informado · Finalidade anterior: '+p.retirada.finalidade:'Setor não informado';}
@@ -1760,7 +1749,7 @@ function clienteNuvemSIGEP_() {
       const block=document.createElement('details');block.className='panel';block.style.padding='8px';block.append(keyText('summary',keyStamp(p.em)+' · '+p.tipo+' · '+p.veiculo.placa+' · '+(p.veiculo.modelo||'')+' · '+(p.militar?.nome||'')));
       const actor=a=>[a?.graduacao,a?.nome].filter(Boolean).join(' ')||'Não informado';
       const duration=p.devolucaoEm&&p.retiradaEm?Math.max(0,Math.floor((Date.parse(p.devolucaoEm)-Date.parse(p.retiradaEm))/60000)):null;
-      for(const [k,v] of [['Protocolo',p.protocolo||p.id],['Retirada',p.militar?.nome],['Seção',p.setor],['Saída',p.retiradaEm?keyStamp(p.retiradaEm):''],['Devolvido por',p.nomeDevolucao],['Entrada',p.devolucaoEm?keyStamp(p.devolucaoEm):''],['Tempo fora',duration===null?'Em aberto ou não informado':Math.floor(duration/60)+'h '+duration%60+'min'],['Observações',p.obs],['Permanência (saída)',actor(p.responsavelRetirada)],['Permanência (entrada)',p.devolucaoEm?actor(p.responsavelDevolucao):''],['Retificação',p.retificadaEm?keyStamp(p.retificadaEm):'']])block.append(keyText('p',k+': '+(v||'—')));
+      for(const [k,v] of [['Protocolo',p.protocolo||p.id],['Retirada',p.militar?.nome],['Seção',p.setor],['Saída',p.retiradaEm?keyStamp(p.retiradaEm):''],...(p.nomeDevolucao?[['Devolvido por',p.nomeDevolucao]]:[]),['Entrada',p.devolucaoEm?keyStamp(p.devolucaoEm):''],['Tempo fora',duration===null?'Em aberto ou não informado':Math.floor(duration/60)+'h '+duration%60+'min'],['Observações',p.obs],['Permanência (saída)',actor(p.responsavelRetirada)],['Permanência (entrada)',p.devolucaoEm?actor(p.responsavelDevolucao):''],['Retificação',p.retificadaEm?keyStamp(p.retificadaEm):'']])block.append(keyText('p',k+': '+(v||'—')));
       if(p.localPendente)block.append(keyText('small','Salvo localmente; aguardando Drive.'));
       else if(p.protocoloId&&p.versao&&navigator.onLine)block.append(keyButton('Retificar informações',()=>keyRetificar14(p)));
       host.append(block);
@@ -1769,7 +1758,7 @@ function clienteNuvemSIGEP_() {
     if(keyHistoryResult?.next)host.append(keyButton('Próximos 50 resultados',()=>keyHistoryFetch(keyHistoryResult.next)));
     if(keyHistoryResult?.cursor)host.append(keyButton('Primeiros resultados',()=>keyHistoryFetch(null)));
   }
-  function keyRetificar14(p){keyDialog('Retificar protocolo',form=>{const nome=keyField(form,'Nome de quem retirou',p.militar?.nome||''),setor=keyField(form,'Seção',p.setor||''),obs=keyField(form,'Observações',p.obs||''),dev=p.devolucaoEm?keyField(form,'Quem devolveu',p.nomeDevolucao||''):null,motivo=keyField(form,'Motivo obrigatório');return async()=>{if(!nome.value.trim()||!motivo.value.trim()||dev&&!dev.value.trim())throw Error('Preencha os nomes e o motivo.');await keyEnqueue('retificar',{protocoloId:p.protocoloId,baseVersao:p.versao,motivo:motivo.value.trim(),alteracoes:{nome:nome.value.trim(),setor:setor.value.trim(),obs:obs.value.trim(),...(dev?{nomeDevolucao:dev.value.trim()}:{})}});};});}
+  function keyRetificar14(p){keyDialog('Retificar protocolo',form=>{const nome=keyField(form,'Nome de quem retirou',p.militar?.nome||''),setor=keyField(form,'Seção',p.setor||''),obs=keyField(form,'Observações',p.obs||''),dev=p.nomeDevolucao?keyField(form,'Quem devolveu (registro anterior)',p.nomeDevolucao):null,motivo=keyField(form,'Motivo obrigatório');return async()=>{if(!nome.value.trim()||!motivo.value.trim()||dev&&!dev.value.trim())throw Error('Preencha os nomes e o motivo.');await keyEnqueue('retificar',{protocoloId:p.protocoloId,baseVersao:p.versao,motivo:motivo.value.trim(),alteracoes:{nome:nome.value.trim(),setor:setor.value.trim(),obs:obs.value.trim(),...(dev?{nomeDevolucao:dev.value.trim()}:{})}});};});}
   async function keyHistoryFetch(cursor=null){
     if(tab!=='Chaves de viaturas'||exitSaving||closing)return;
     const filters=keyHistoryFilters(),request={...filters,cursor},seq=++keyHistorySeq;
@@ -1906,7 +1895,7 @@ function clienteNuvemSIGEP_() {
         const actions=document.createElement('div');actions.className='k13-buttons';line.append(actions);
         const blockedAction=Boolean(keyRejected14&&pendente)||(!keyData&&!keyCached&&!local)||blocked||conflict;
         if(keyArea14==='controle'&&v.ativo){
-          if(sit!=='permanencia'){const bt=keyButton(p?'Registrar devolução':'Chave na Permanência',()=>p?keyDevolver14(v,p):keyEnqueue('conferir',{viaturaId:v.id,condicao:'Disponível',obs:''}),false);bt.className='k13-green';bt.disabled=blockedAction;actions.append(bt);}
+          if(sit!=='permanencia'){const bt=keyButton(p?'Registrar devolução':'Chave na Permanência',()=>p?keyEnqueue('devolver',{protocoloId:p.id}):keyEnqueue('conferir',{viaturaId:v.id,condicao:'Disponível',obs:''}),false);bt.className='k13-green';bt.disabled=blockedAction;actions.append(bt);}
           if(sit!=='retirada'){const bt=keyButton('Registrar retirada',()=>keyMovimento(v,sit!=='permanencia'),false);bt.className='k13-orange';bt.disabled=blockedAction;actions.append(bt);}
         }
         if(keyArea14==='cadastro'&&!pendente){
@@ -1916,7 +1905,7 @@ function clienteNuvemSIGEP_() {
           if(!v.ativo)extra.append(keyButton('Reativar',()=>keyEnqueue('reativar',{viaturaId:v.id})));
           more.append(extra);box.append(more);
         }
-        if(keyArea14==='controle'&&keyRetiradaDraft13?.id===v.id&&!p&&v.ativo)keyInlineRetirada13(v,box);if(keyArea14==='controle'&&p)keyInlineDevolucao14(v,p,box);
+        if(keyArea14==='controle'&&keyRetiradaDraft13?.id===v.id&&!p&&v.ativo)keyInlineRetirada13(v,box);
         list.append(box);
       }
     }
@@ -1934,7 +1923,7 @@ function clienteNuvemSIGEP_() {
     hist.append(keyButton('Limpar filtros',()=>{keyHistorySearch=keyHistoryYear=keyHistoryMonth=keyHistoryType=keyHistorySituation14=keyInicio14=keyFim14='';keyHistoryChanged();keyDraw();}));
     const results=document.createElement('div');results.id='chaves13HistResultados';hist.append(results);keyHistoryRender();if(keyHistoryNeedsRefresh){keyHistoryNeedsRefresh=false;keyHistoryChanged();}
     }
-    if(['chaves13Busca','chaves13HistBusca','chaves13RetNome','chaves13RetSetor','chaves14Obs','chaves14DevNome'].includes(id)){const next=$(id);next?.focus();if(Number.isInteger(start))next?.setSelectionRange(start,start);}
+    if(['chaves13Busca','chaves13HistBusca','chaves13RetNome','chaves13RetSetor','chaves14Obs'].includes(id)){const next=$(id);next?.focus();if(Number.isInteger(start))next?.setSelectionRange(start,start);}
   }
 
   function keyReportRows(state){
