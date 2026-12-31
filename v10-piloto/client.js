@@ -497,12 +497,12 @@ function clienteNuvemSIGEP_() {
     const observar=()=>{
       if(invalidada)return;
       const pendente=pendingClose?.id===id;
-      if(estavaPendente&&!pendente){situacao.textContent='Serviço arquivado. Selecione o PDF assinado e confirme o encaminhamento.';if(!emailPronto)void consultarEnvio13().catch(e=>{situacao.textContent=e.message;});}
+      if(estavaPendente&&!pendente){situacao.textContent='Serviço arquivado. Selecione o PDF assinado e confirme o encaminhamento.';void consultarEnvio13().catch(e=>{situacao.textContent=e.message;});}
       estavaPendente=pendente;atualizarBotao();
     };
     const timer=setInterval(observar,1000);
     dialog.addEventListener('close',()=>{clearInterval(timer);window.removeEventListener('sigep-entrega-invalidada13',invalidar);},{once:true});
-    if((!emailPronto||!auto)&&!estavaPendente)void consultarEnvio13().catch(e=>{situacao.textContent=e.message;});
+    if(!estavaPendente)void consultarEnvio13().catch(e=>{situacao.textContent=e.message;});
     else atualizarBotao();
     if(auto){try{
       await prepararPdf13(true);
