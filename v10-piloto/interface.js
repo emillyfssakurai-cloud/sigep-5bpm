@@ -711,6 +711,8 @@ const dateBR=x=>x?x.split('-').reverse().join('/'):'';const horaBR=x=>x?x.replac
 const peopleHeaders=['Identificação / categoria','Doc./Matr. / placa ou prefixo','Destino / autorização','Checagem CADG','Crachá / devolução','Entrada / saída'];
 const documentHeaders=['Hora','Remetente','Documento / protocolo','Destinatário','Situação / encaminhamento'];
 const followupHeaders=['Pendências / conferências','Providência para o próximo turno'];
+const keySummaryHeaders14=['Placa / modelo','Quem retirou','Seção','Data e hora da saída'];const keySummaryWidths14=[26,28,18,28];
+function keySummaryRows14(a){return (a?.chavesResumo?.pendentes||[]).map(p=>[[p.veiculo?.placa,p.veiculo?.modelo].filter(Boolean).join(' / '),p.retirada?.militar?.nome||'',p.retirada?.setor||'Não informada',p.retirada?.em?new Date(p.retirada.em).toLocaleString('pt-BR',{timeZone:'America/Campo_Grande'}):'']);}
 const tableWidths=[[60,13,27],[18,20,15,19,14,14],[10,19,26,20,25],[42,58]];
 function mergeDestination(dest,auth){const a=String(dest??'').trim(),b=String(auth??'').trim();return a&&b&&a!==b?a+' | '+b:a||b}
 function cadgResult(x){return [cadgLabel(x),x.cadgHora,x.cadgObs].filter(Boolean).join('\n')}
@@ -819,6 +821,7 @@ function makeDoc(a){
   if(a.observacao.trim())writeSummaryParagraph(p[14],'Observação do Permanência:',[a.observacao.trim()],true);
   else p[14].remove();
   writeSummaryParagraph(p[15],'Resumo:',[summaryTotal(a)],true);
+  const keyRows14=keySummaryRows14(a);if(keyRows14.length){const table=t[2].cloneNode(true);configureWordTable(table,keySummaryHeaders14,keySummaryWidths14);fillRows(table,keyRows14);const heading=p[15].cloneNode(true);writeSummaryParagraph(heading,'Chaves fora da Permanência:',[],true);p[15].after(heading);heading.after(table);}
   [routineHeaders,peopleHeaders,documentHeaders].forEach((headers,i)=>configureWordTable(t[i],headers,tableWidths[i]));
   [routineRows(a),peopleRows(a),documentRows(a)].forEach((rows,i)=>fillRows(t[i],rows));
   children(children(p[17],'pPr')[0],'jc')[0].setAttributeNS(NS,'w:val','both');
@@ -854,6 +857,7 @@ function report(a){
   <p><b>Material:</b> ${esc(a.mat)}</p><p><b>Pessoal:</b> ${esc(a.pes)}</p><p><b>Outras alterações:</b> ${esc(a.alt)}</p>
   ${a.observacao.trim()?'<p><b>Observação do Permanência:</b> '+esc(a.observacao.trim())+'</p>':''}
   <p><b>Resumo:</b> ${esc(summaryTotal(a))}</p>
+  ${keySummaryRows14(a).length?'<h3>Chaves fora da Permanência</h3>'+reportTable(keySummaryHeaders14,keySummaryRows14(a),keySummaryWidths14):''}
   <h3>5. Passagem de serviço</h3><p class="report-handover">${esc(handover(a))}</p>
   <div class="report-signoff"><p class="report-date">${esc(closingDate(a))}</p><p class="signature">_________________________________________<br><b>${esc(signatureName(a))}</b><br>${esc(signatureMat(a))}</p></div></div>`;
 }
