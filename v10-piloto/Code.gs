@@ -1710,7 +1710,7 @@ function autorizarEnvioSIGEP13(){
 function modoEnvioP313_(entry){
  const p=PropertiesService.getScriptProperties(),desde=Date.parse(p.getProperty('SIGEP_ENVIO_REAL_DESDE')||''),fechado=Date.parse(entry.closedAt||'');
  // Nunca habilitar o envio por parâmetro vindo do navegador. A ativação é uma decisão administrativa.
- const code=p.getProperty('SIGEP_ENVIO_CODIGO')||'',root=p.getProperty('SIGEP_TEST_FOLDER_ID')||'';
+ const code=p.getProperty('SIGEP_ENVIO_CODIGO')||'',root=p.getProperty(SIGEP_RAIZ_PROP)||'';
  return CONTA_SIGEP==='bpmcoxim@gmail.com'&&p.getProperty('SIGEP_ENVIO_REAL_P3')==='SIM'&&root&&p.getProperty('SIGEP_ENVIO_REAL_RAIZ_ID')===root&&code.length>=32&&Number.isFinite(desde)&&Number.isFinite(fechado)&&fechado>=desde?'real':'homologacao';
 }
 function envioStatus13_(month,id){
