@@ -1200,6 +1200,7 @@ function chaves13Aplicar_(b,op,ctx){
   if(b.viaturas.some(p=>p.id!==v.id&&chaves13Placa_(p.placa)===v.placa))throw Error('Placa já cadastrada.');
   if(old&&aberto(old.id)&&(old.placa!==v.placa||old.unidade!==v.unidade))throw Error('Devolva a chave antes de modificar a identificação da viatura.');
   const next={...old,...v,prefixo:old?.prefixo||v.prefixo,ativo:old?old.ativo:true,condicao:old?.condicao||'Não conferida',updatedAt:ctx.now};
+  if(old)event.original=JSON.parse(JSON.stringify(old));
   if(old)b.viaturas[b.viaturas.indexOf(old)]=next;else b.viaturas.push(next);
   result={id:v.id};
  }else if(['inativar','excluir','reativar','conferir'].includes(tipo)){
@@ -1219,7 +1220,7 @@ function chaves13Aplicar_(b,op,ctx){
   const simples=Object.prototype.hasOwnProperty.call(op,'nome')||Object.prototype.hasOwnProperty.call(op,'setor');
   if(inicial&&!simples)throw Error('Informe o nome da localização inicial.');
   const militar=simples?{nome:chaves13Texto_(op.nome,120,true),matricula:'',graduacao:''}:chaves13Militar_(op.militar),setor=simples?chaves13Texto_(op.setor,120,op.v14!==true):'',finalidade=simples?'':chaves13Texto_(op.finalidade,300,true),obs=chaves13Texto_(op.obs,1000);
-  const protocol={id:opId,numero:opId,viaturaId:id,veiculo:{prefixo:v.prefixo,placa:v.placa,secao:v.secao,unidade:v.unidade,modelo:v.modelo},retirada:{em:chaves13Momento_(op,ctx),confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,...(porLocal?{porLocal}:{}),militar,finalidade,obs,...(simples?{setor,localizacaoInicial:inicial}:{})},devolucao:null};
+  const protocol={id:opId,numero:opId,viaturaId:id,veiculo:{prefixo:v.prefixo,placa:v.placa,secao:v.secao,unidade:v.unidade,modelo:v.modelo},retirada:{em:chaves13Momento_(op,ctx),confirmadaEm:ctx.now,ordem:b.revision+1,serviceId:ctx.serviceId,por:ctx.actor,...(porLocal?{porLocal}:{}),militar,finalidade,obs,...(simples?{setor,localizacaoInicial:inicial}:{})},devolucao:null};
   b.protocolos.push(protocol);result={id:protocol.id};
  }else if(tipo==='devolver'){
   const id=chaves13Id_(op.protocoloId),p=b.protocolos.find(r=>r.id===id);
@@ -1227,7 +1228,7 @@ function chaves13Aplicar_(b,op,ctx){
   // A devolução exige somente o ID interno da retirada; horário confirmado pelo servidor.
   const em=chaves13Momento_(op,ctx);
   if(Date.parse(em)<Date.parse(p.retirada.em))throw Error('O horário da devolução é anterior ao da retirada. Confira o relógio do dispositivo.');
-  p.devolucao={em,confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,...(porLocal?{porLocal}:{}),nome:chaves13Texto_(op.nomeDevolucao,120,op.v14===true),condicao:'Disponível',obs:''};
+  p.devolucao={em,confirmadaEm:ctx.now,ordem:b.revision+1,serviceId:ctx.serviceId,por:ctx.actor,...(porLocal?{porLocal}:{}),nome:chaves13Texto_(op.nomeDevolucao,120,op.v14===true),condicao:'Disponível',obs:''};
   const v=byId(p.viaturaId);v.condicao='Disponível';result={id};
  }else if(tipo==='retificar'){
   const p=b.protocolos.find(x=>x.id===chaves13Id_(op.protocoloId));if(!p)throw Error('Protocolo não encontrado.');
@@ -1414,11 +1415,11 @@ function conferirBackupChavesSIGEP13(nome){
   console.log(JSON.stringify(resultado));return resultado;
  });
 }
-function chaves13Ordem_(a,b){return String(b.confirmadaEm||b.em).localeCompare(String(a.confirmadaEm||a.em))||String(b.em).localeCompare(String(a.em))||b.id.localeCompare(a.id);}
+function chaves13Ordem_(a,b){return String(b.confirmadaEm||b.em).localeCompare(String(a.confirmadaEm||a.em))||(Number(b.ordem||0)-Number(a.ordem||0))||String(b.em).localeCompare(String(a.em))||b.id.localeCompare(a.id);}
 function chaves13Linhas_(p){
  const r=p.retirada,d=p.devolucao,base={protocolo:p.numero||p.id,protocoloId:p.id,versao:p.retificadaEm||d?.confirmadaEm||r.confirmadaEm||'',veiculo:p.veiculo,militar:r.militar,retiradaEm:r.em,devolucaoEm:d?.em||'',nomeDevolucao:d?.nome||'',setor:r.setor||'',obs:r.obs||'',responsavelRetirada:r.porLocal||r.por||null,responsavelDevolucao:d?.porLocal||d?.por||null,localizacaoInicial:!!r.localizacaoInicial,situacao:d?'Devolvida':'Retirada',retificadaEm:p.retificadaEm||''};
- const rows=[{...base,id:p.id+':r',tipo:'Retirada',em:r.em,confirmadaEm:r.confirmadaEm||r.em}];
- if(d)rows.push({...base,id:p.id+':d',tipo:'Devolução',em:d.em,confirmadaEm:d.confirmadaEm||d.em});
+ const rows=[{...base,id:p.id+':r',tipo:'Retirada',em:r.em,confirmadaEm:r.confirmadaEm||r.em,ordem:r.ordem||0}];
+ if(d)rows.push({...base,id:p.id+':d',tipo:'Devolução',em:d.em,confirmadaEm:d.confirmadaEm||d.em,ordem:d.ordem||0});
  return rows;
 }
 function chaves13Sugestoes_(b){
