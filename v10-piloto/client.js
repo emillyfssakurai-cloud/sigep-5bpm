@@ -1815,17 +1815,28 @@ function clienteNuvemSIGEP_() {
       #chaves13Host .k13-suggestions button:hover,#chaves13Host .k13-suggestions button:focus{background:#eaf1f5}
       #chaves13Host .k13-suggestions button:last-child{border-bottom:0}
       #chaves13Host .k13-list{border:1px solid #dce5eb;border-radius:9px;margin:8px 0}
-      #chaves13Host .k13-group{background:#eaf1f5;color:#17394d;font-size:.84rem;font-weight:700;padding:7px 10px;margin:0}
-      #chaves13Host .k13-row{padding:7px 10px;border-bottom:1px solid #e6edf1;background:white}
-      #chaves13Host .k13-line{display:grid;grid-template-columns:minmax(115px,1.15fr) minmax(90px,.8fr) minmax(145px,auto);gap:8px;align-items:center}
-      #chaves13Host .k13-vehicle{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
-      #chaves13Host .k13-vehicle small{color:#536779;font-size:.78rem}
-      #chaves13Host .k13-status{display:block;font-size:.78rem;font-weight:650;line-height:1.25;overflow-wrap:anywhere}
-      #chaves13Host .k13-permanencia{color:#166534} #chaves13Host .k13-retirada{color:#b42318} #chaves13Host .k13-desconhecida,#chaves13Host .k13-inativa{color:#536779}
-      #chaves13Host button.k13-green{background:#166534;color:white;border:1px solid #166534}
-      #chaves13Host button.k13-orange{background:#b42318;color:white;border:1px solid #b42318}
+      #chaves13Host .k13-group{background:#eaf1f5;color:#17394d;font-size:.81rem;font-weight:700;padding:6px 10px;margin:0}
+      #chaves13Host .k13-row{padding:4px 10px;border-bottom:1px solid #e6edf1;background:white}
+      #chaves13Host .k13-row:nth-child(odd){background:#fafcfd}
+      #chaves13Host .k13-row:last-child{border-bottom:0}
+      #chaves13Host .k13-line{display:grid;grid-template-columns:minmax(155px, .85fr) minmax(160px,1.35fr) 270px;gap:10px;align-items:center;min-height:28px}
+      #chaves13Host .k13-vehicle{display:flex;gap:4px 8px;align-items:baseline;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}
+      #chaves13Host .k13-vehicle strong{font-size:.86rem;letter-spacing:.015em;white-space:nowrap}
+      #chaves13Host .k13-vehicle small{color:#536779;font-size:.76rem}
+      #chaves13Host .k13-info{min-width:0}
+      #chaves13Host .k13-status{display:inline-flex;align-items:center;gap:5px;font-size:.76rem;font-weight:650;line-height:1.25;overflow-wrap:anywhere}
+      #chaves13Host .k13-status:before{content:'';display:inline-block;width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:currentColor}
+      #chaves13Host .k13-permanencia{color:#226844} #chaves13Host .k13-retirada{color:#a12c32} #chaves13Host .k13-desconhecida,#chaves13Host .k13-inativa{color:#536779}
+      #chaves13Host .k13-line>.k13-buttons{justify-content:flex-end;gap:6px;flex-wrap:nowrap}
+      #chaves13Host .k13-line>.k13-buttons button{width:132px;min-height:28px;padding:4px 6px;font-size:.73rem;line-height:1.2;border-radius:5px}
+      #chaves13Host button.k13-green{background:#e8f4ec;color:#175b36;border:1px solid #a8cdb5}
+      #chaves13Host button.k13-orange{background:#fceced;color:#982b31;border:1px solid #e5b5b8}
+      #chaves13Host button.k13-green:hover:not(:disabled){background:#d7ebde}
+      #chaves13Host button.k13-orange:hover:not(:disabled){background:#f6dadd}
       #chaves13Host button.k13-green:disabled,#chaves13Host button.k13-orange:disabled{opacity:.55;cursor:not-allowed}
-      #chaves13Host .k13-note{font-size:.72rem;display:block;color:#536779;margin-top:3px}
+      #chaves13Host .k13-note{font-size:.72rem;display:block;color:#536779;margin-top:2px;line-height:1.3;overflow-wrap:anywhere}
+      #chaves13Host .k13-movement{font-size:.72rem;line-height:1.35;color:#536779;overflow-wrap:anywhere;margin-top:1px}
+      #chaves13Host .k13-movement strong{color:#334f62;font-weight:650}
       #chaves13Host .k13-ret-form{margin-top:7px;background:#fff8f0;border:1px solid #ead7c5;border-radius:7px;padding:8px}
       #chaves13Host .k13-ret-fields{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0}
       #chaves13Host .k13-ret-fields .field{margin:0;min-width:0}
@@ -1833,7 +1844,8 @@ function clienteNuvemSIGEP_() {
       #chaves13Host .k13-error{color:#9b1c1c}
       #chaves13Host .k13-more{font-size:.74rem;color:#536779;margin-top:3px}
       #chaves13Host .k13-more summary{cursor:pointer;width:max-content}
-      @media(max-width:640px){#chaves13Host .k13-line{grid-template-columns:1fr 1fr}#chaves13Host .k13-line>.k13-buttons{grid-column:1/-1}#chaves13Host .k13-ret-fields{grid-template-columns:1fr}#chaves13Host .k13-stat{padding:5px}}
+      @media(max-width:800px){#chaves13Host .k13-line{grid-template-columns:minmax(115px,.8fr) minmax(140px,1.2fr) 138px;gap:6px}#chaves13Host .k13-line>.k13-buttons{flex-wrap:wrap}}
+      @media(max-width:540px){#chaves13Host .k13-line{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 8px}#chaves13Host .k13-line>.k13-buttons{grid-column:1/-1;justify-content:flex-end;flex-wrap:wrap}#chaves13Host .k13-line>.k13-buttons button{min-height:36px;max-width:100%}#chaves13Host .k13-ret-fields{grid-template-columns:1fr}#chaves13Host .k13-stat{padding:5px}}
     `;host.append(style);
     let queue=[];try{queue=keyQueue()}catch(e){keyError=e.message;}
     const view=keyView13(queue),confirmed=view?.viaturas||keyFleet?.rows||[],open=view?.abertos||[];
@@ -1883,9 +1895,14 @@ function clienteNuvemSIGEP_() {
         const line=document.createElement('div');line.className='k13-line';box.append(line);
         const p=openMap.get(v.id),local=waitingIds.has(v.id),cachedOnly=!local&&!keyData,pendente=view?.pending.has(v.id),sit=situation(v);
         const vehicle=document.createElement('div');vehicle.className='k13-vehicle';vehicle.append(keyText('strong',v.placa.replace(/^([A-Z]{3})([0-9][A-Z0-9][0-9]{2})$/,'$1-$2')),keyText('small',v.modelo));line.append(vehicle);
-        const info=document.createElement('div'),label=sit==='permanencia'?'Na Permanência':sit==='retirada'?'Retirada':sit==='inativa'?'Inativa':'Localização não informada';
+        const info=document.createElement('div'),label=sit==='permanencia'?'Na Permanência':sit==='retirada'?'Retirada':sit==='inativa'?'Inativa':'Localização não informada';info.className='k13-info';
         info.append(Object.assign(keyText('span',label),{className:'k13-status k13-'+sit}));
-        if(p){info.append(Object.assign(keyText('small',[keyResponsavel(p),p.retirada.setor,keyStamp(p.retirada.em),p.retirada.obs].filter(Boolean).join(' · ')),{className:'k13-note'}));}
+        if(p){
+          const details=document.createElement('div');details.className='k13-movement';
+          details.append(keyText('strong',keyResponsavel(p)),document.createTextNode([p.retirada.setor,keyStamp(p.retirada.em)].filter(Boolean).map(x=>' · '+x).join('')));
+          if(p.retirada.obs)details.append(Object.assign(keyText('span','Obs.: '+p.retirada.obs),{className:'k13-note'}));
+          info.append(details);
+        }
         if(pendente||local)info.append(Object.assign(keyText('small','✓ Salvo no navegador'),{className:'k13-note'}));else if(cachedOnly)info.append(Object.assign(keyText('small','Última situação em cache'),{className:'k13-note'}));line.append(info);
         const actions=document.createElement('div');actions.className='k13-buttons';line.append(actions);
         const blockedAction=Boolean(keyRejected14&&pendente)||(!keyData&&!keyCached&&!local)||blocked||conflict;
