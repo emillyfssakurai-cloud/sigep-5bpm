@@ -361,11 +361,11 @@ function testarArquivoMensal(source){
     const e=entry('2027-04-07',1001),next=snap(state('2027-04-08',1002),[e]);
     api.encerrarNuvem_(next,n.revision,e.id,'Teste-chave.docx','80,75,3,4,1');
     const current=api.chaves13Consultar_();assert(current.serviceId!==serviceId&&current.abertos.some(x=>x.id===ret.opId),'chave sumiu após encerrar');
-    const dev={opId:'teste-chave-devolucao-001',tipo:'devolver',serviceId:current.serviceId,v14:true,protocoloId:ret.opId,nomeDevolucao:'Pessoa que devolveu',em:new Date().toISOString()};
-    const devolucao=api.chaves13Operar_([dev]);assert(!devolucao.erro&&devolucao.painel.abertos.length===0&&devolucao.painel.movimentos[0].nomeDevolucao===dev.nomeDevolucao,'devolução inválida '+devolucao.erro);
+    const dev={opId:'teste-chave-devolucao-001',tipo:'devolver',serviceId:current.serviceId,v14:true,protocoloId:ret.opId,em:new Date().toISOString()};
+    const devolucao=api.chaves13Operar_([dev]);assert(!devolucao.erro&&devolucao.painel.abertos.length===0&&devolucao.painel.movimentos[0].nomeDevolucao===''&&Boolean(devolucao.painel.movimentos[0].responsavelDevolucao?.nome)&&Boolean(devolucao.painel.movimentos[0].devolucaoEm),'devolução inválida '+devolucao.erro);
     const repetida=api.chaves13Operar_([{...dev,opId:'teste-chave-devolucao-002'}]);assert(repetida.erro&&repetida.revision===devolucao.revision,'devolução duplicada aceita');
-    const rows=api.chaves13Historico_({q:'FIC-1234'}).rows;assert(rows.length===2&&rows.every(x=>x.nomeDevolucao===dev.nomeDevolucao&&x.situacao==='Devolvida'),'índice não atualizado');
-    assert(devolucao.painel.sugestoes.nomes.includes(dev.nomeDevolucao),'autocomplete incompleto');
+    const rows=api.chaves13Historico_({q:'FIC-1234'}).rows;assert(rows.length===2&&rows.every(x=>x.nomeDevolucao===''&&x.situacao==='Devolvida'),'índice não atualizado');
+    assert(devolucao.painel.sugestoes.nomes.includes(ret.nome),'autocomplete incompleto');
     const row=devolucao.painel.movimentos[0];
     const corrigido=api.chaves13Operar_([{opId:'teste-chave-retificacao-001',tipo:'retificar',serviceId:current.serviceId,v14:true,protocoloId:row.protocoloId,baseVersao:row.versao,motivo:'Teste',alteracoes:{nome:'Nome corrigido',obs:'Observação corrigida'}}]);
     assert(!corrigido.erro,'retificação falhou '+corrigido.erro);
