@@ -1647,7 +1647,6 @@ function clienteNuvemSIGEP_() {
       const guarda=keyField(extras,'Local de guarda da chave',v.guarda||'Permanência'),obs=keyField(extras,'Observações',v.obs||'');
       const show=()=>{uni.parentElement.hidden=vinc.value!=='Outra unidade';motivo.parentElement.hidden=uni.parentElement.hidden;};
       vinc.onchange=show;show();
-      form.append(keyText('small','Salvamento imediato neste navegador. O envio ao Drive ocorre automaticamente a cada 10 minutos.'));
       return async()=>{
         const externa=vinc.value==='Outra unidade';
         if(!placa.value.trim()||!modelo.value.trim()||externa&&!uni.value.trim())throw Error('Informe placa, modelo e, se externa, a unidade.');
