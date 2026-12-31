@@ -1903,7 +1903,7 @@ function clienteNuvemSIGEP_() {
           if(p.retirada.obs)details.append(Object.assign(keyText('span','Obs.: '+p.retirada.obs),{className:'k13-note'}));
           info.append(details);
         }
-        if(pendente||local)info.append(Object.assign(keyText('small','✓ Salvo no navegador'),{className:'k13-note'}));else if(cachedOnly)info.append(Object.assign(keyText('small','Última situação em cache'),{className:'k13-note'}));line.append(info);
+        if(!pendente&&!local&&cachedOnly)info.append(Object.assign(keyText('small','Última situação em cache'),{className:'k13-note'}));line.append(info);
         const actions=document.createElement('div');actions.className='k13-buttons';line.append(actions);
         const blockedAction=Boolean(keyRejected14&&pendente)||(!keyData&&!keyCached&&!local)||blocked||conflict;
         if(keyArea14==='controle'&&v.ativo){
