@@ -1063,12 +1063,11 @@ function chaves13Texto_(v,max,required=false){
  const t=String(v??'').trim();if(t.length>max||required&&!t||/[\u0000-\u001f]/.test(t))throw Error('Campo inválido. Confira a identificação.');return t;
 }
 function chaves13Id_(v){const t=String(v||'');if(!/^[a-zA-Z0-9-]{8,100}$/.test(t))throw Error('Identificador inválido.');return t;}
-function chaves13Placa_(v){return chaves13Texto_(v,20,true).toUpperCase().replace(/[\s-]/g,'');}
+function chaves13Placa_(v){const t=chaves13Texto_(v,100,true).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();return t.replace(/[\s-]/g,'')||t;}
 function chaves13Viatura_(x){
  const vinculo=chaves13Texto_(x.vinculo||'bpm',10,true);
  if(!['bpm','outra'].includes(vinculo))throw Error('Informe a vinculação da viatura.');
- const placa=chaves13Placa_(x.placa);
- if(!/^[A-Z0-9]{3,12}$/.test(placa))throw Error('Placa inválida.');
+ const placa=chaves13Texto_(x.placa,100,true);
  const rodas=x.rodas==null||x.rodas===''?'':String(x.rodas);
  if(!['','2','4'].includes(rodas))throw Error('Selecione 2 ou 4 rodas.');
  return {id:chaves13Id_(x.id),prefixo:chaves13Texto_(x.prefixo,50).toUpperCase(),placa,rodas,modelo:chaves13Texto_(x.modelo,100,true),secao:chaves13Texto_(x.secao,100),vinculo,unidade:vinculo==='bpm'?'5º BPM':chaves13Texto_(x.unidade,120,true),motivo:vinculo==='outra'?chaves13Texto_(x.motivo,200):'',guarda:chaves13Texto_(x.guarda||'Permanência',120),obs:chaves13Texto_(x.obs,1000)};
@@ -1197,8 +1196,8 @@ function chaves13Aplicar_(b,op,ctx){
   const v=chaves13Viatura_(op.viatura),old=byId(v.id);
   // Alterações de cadastro válidas são ordenadas pela confirmação do servidor. Não substituir protocolos nem dados históricos.
   if(tipo==='cadastrar'&&old||tipo==='editar'&&!old)throw Error('Cadastro existente ou não localizado.');
-  if(b.viaturas.some(p=>p.id!==v.id&&chaves13Placa_(p.placa)===v.placa))throw Error('Placa já cadastrada.');
-  if(old&&aberto(old.id)&&(old.placa!==v.placa||old.unidade!==v.unidade))throw Error('Devolva a chave antes de modificar a identificação da viatura.');
+  if(b.viaturas.some(p=>p.id!==v.id&&chaves13Placa_(p.placa)===chaves13Placa_(v.placa)))throw Error('Placa já cadastrada.');
+  if(old&&aberto(old.id)&&(chaves13Placa_(old.placa)!==chaves13Placa_(v.placa)||old.unidade!==v.unidade))throw Error('Devolva a chave antes de modificar a identificação da viatura.');
   const next={...old,...v,prefixo:old?.prefixo||v.prefixo,ativo:old?old.ativo:true,condicao:old?.condicao||'Não conferida',updatedAt:ctx.now};
   if(old)event.original=JSON.parse(JSON.stringify(old));
   if(old)b.viaturas[b.viaturas.indexOf(old)]=next;else b.viaturas.push(next);
