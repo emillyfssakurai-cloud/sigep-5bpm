@@ -221,13 +221,13 @@ function clienteNuvemSIGEP_() {
     const response = await fetch(SIGEP_GATEWAY + '/api/sigep', {
       method:'POST',headers:{'Content-Type':'application/json'},
       credentials:'same-origin',cache:'no-store',
-      body:JSON.stringify({method,args}),signal:AbortSignal.timeout(65000)
+      body:JSON.stringify({method,args,ambiente:SIGEP_AMBIENTE_CLIENTE}),signal:AbortSignal.timeout(65000)
     });
     if(response.status===401){bloquearSessao13();throw Error('Sessão expirada. O rascunho local foi preservado.');}
     if(sessaoRevogada13)throw Error('Sessão encerrada. Entre novamente.');
     if(!response.ok){let detail='';try{detail=(await response.json()).error||'';}catch(_){}throw new Error(detail||('Gateway indisponível: HTTP '+response.status));}
     const reply = await response.json();
-    if(reply.ok!==true || reply.mode!=='piloto')throw new Error(reply.error||'Resposta da nuvem não confirmada.');
+    if(reply.ok!==true || reply.mode!=='piloto'||(reply.ambiente||'homologacao')!==SIGEP_AMBIENTE_CLIENTE)throw new Error(reply.error||'Resposta da nuvem não confirmada.');
     return reply.result;
   };
   const rpc = direct;
@@ -694,7 +694,7 @@ function clienteNuvemSIGEP_() {
     return null;
   };
   preCadastroRegistrar=(p,automatic=false)=>{
-    const item=preItem(p);if(!item){preLastDoc='';preLastName='';preError='Informe nome e documento válidos, usando dados fictícios na homologação.';preNotify();return false;}
+    const item=preItem(p);if(!item){preLastDoc='';preLastName='';preError=SIGEP_AMBIENTE_CLIENTE==='producao'?'Informe nome e documento válidos.':'Informe nome e documento válidos, usando dados fictícios na homologação.';preNotify();return false;}
     preLastDoc=item.doc;preLastName=preNorm(item.nome);preLastGroup=preGroup(item);
     // Documento é a chave: homônimos com documentos diferentes são pessoas distintas.
     const key=preKey(item),confirmed=preCatalog.rows.find(r=>preKey(r)===key),pending=prePending.get(key);
@@ -1983,7 +1983,7 @@ function clienteNuvemSIGEP_() {
   window.addEventListener('online',()=>{void autoSync();scheduleClose13();});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&pendingClose)scheduleClose13();});
   window.addEventListener('beforeunload',e=>{try{if(closing||busy||pendingClose||key(pack())!==synced){e.preventDefault();e.returnValue='';}}catch(_){} });
-  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 13.3.0 — homologação';
+  document.querySelector('footer').textContent='SIGEP — 5º BPM · Versão 14 — '+(SIGEP_AMBIENTE_CLIENTE==='producao'?'produção':'homologação');
   autoSync();keySchedule();keyRefreshVisible();
 }
 const PassagemSIGEP = moduloPassagemSIGEP_();
