@@ -1194,6 +1194,7 @@ function chaves13Aplicar_(b,op,ctx){
  let result;
  if(tipo==='cadastrar'||tipo==='editar'){
   const v=chaves13Viatura_(op.viatura),old=byId(v.id);
+  if(old&&op.v14===true&&op.baseUpdatedAt!==undefined&&String(old.updatedAt||'')!==String(op.baseUpdatedAt||''))throw Error('Cadastro alterado em outro computador. Confira antes de retificar.');
   if(tipo==='cadastrar'&&old||tipo==='editar'&&!old)throw Error('Cadastro existente ou não localizado.');
   if(b.viaturas.some(p=>p.id!==v.id&&chaves13Placa_(p.placa)===v.placa))throw Error('Placa já cadastrada.');
   if(old&&aberto(old.id)&&(old.placa!==v.placa||old.unidade!==v.unidade))throw Error('Devolva a chave antes de modificar a identificação da viatura.');
@@ -1215,9 +1216,9 @@ function chaves13Aplicar_(b,op,ctx){
   const inicial=op.localizacaoInicial===true;
   if(!v?.ativo||aberto(id)||(!inicial&&v.condicao!=='Disponível')||(inicial&&v.condicao==='Disponível'))throw Error('Situação da chave mudou. Atualize a consulta.');
   const simples=Object.prototype.hasOwnProperty.call(op,'nome')||Object.prototype.hasOwnProperty.call(op,'setor');
-  if(inicial&&!simples)throw Error('Informe nome e setor da localização inicial.');
-  const militar=simples?{nome:chaves13Texto_(op.nome,120,true),matricula:'',graduacao:''}:chaves13Militar_(op.militar),setor=simples?chaves13Texto_(op.setor,120,true):'',finalidade=simples?'':chaves13Texto_(op.finalidade,300,true),obs=simples?'':chaves13Texto_(op.obs,1000);
-  const protocol={id:opId,viaturaId:id,veiculo:{prefixo:v.prefixo,placa:v.placa,secao:v.secao,unidade:v.unidade,modelo:v.modelo},retirada:{em:chaves13Momento_(op,ctx),confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,militar,finalidade,obs,...(simples?{setor,localizacaoInicial:inicial}:{})},devolucao:null};
+  if(inicial&&!simples)throw Error('Informe o nome da localização inicial.');
+  const militar=simples?{nome:chaves13Texto_(op.nome,120,true),matricula:'',graduacao:''}:chaves13Militar_(op.militar),setor=simples?chaves13Texto_(op.setor,120,op.v14!==true):'',finalidade=simples?'':chaves13Texto_(op.finalidade,300,true),obs=chaves13Texto_(op.obs,1000);
+  const protocol={id:opId,numero:opId,viaturaId:id,veiculo:{prefixo:v.prefixo,placa:v.placa,secao:v.secao,unidade:v.unidade,modelo:v.modelo},retirada:{em:chaves13Momento_(op,ctx),confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,militar,finalidade,obs,...(simples?{setor,localizacaoInicial:inicial}:{})},devolucao:null};
   b.protocolos.push(protocol);result={id:protocol.id};
  }else if(tipo==='devolver'){
   const id=chaves13Id_(op.protocoloId),p=b.protocolos.find(r=>r.id===id);
@@ -1225,8 +1226,19 @@ function chaves13Aplicar_(b,op,ctx){
   // A devolução exige somente o ID interno da retirada; horário confirmado pelo servidor.
   const em=chaves13Momento_(op,ctx);
   if(Date.parse(em)<Date.parse(p.retirada.em))throw Error('O horário da devolução é anterior ao da retirada. Confira o relógio do dispositivo.');
-  p.devolucao={em,confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,condicao:'Disponível',obs:''};
+  p.devolucao={em,confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,nome:chaves13Texto_(op.nomeDevolucao,120,op.v14===true),condicao:'Disponível',obs:''};
   const v=byId(p.viaturaId);v.condicao='Disponível';result={id};
+ }else if(tipo==='retificar'){
+  const p=b.protocolos.find(x=>x.id===chaves13Id_(op.protocoloId));if(!p)throw Error('Protocolo não encontrado.');
+  const motivo=chaves13Texto_(op.motivo,500,true),alteracoes=op.alteracoes||{};
+  const atual=p.retificadaEm||p.devolucao?.confirmadaEm||p.retirada.confirmadaEm||'';
+  if(String(op.baseVersao||'')!==atual)throw Error('Protocolo atualizado em outra sessão. Consulte novamente.');
+  event.original=JSON.parse(JSON.stringify(p));event.motivo=motivo;
+  if(Object.prototype.hasOwnProperty.call(alteracoes,'nome'))p.retirada.militar={...p.retirada.militar,nome:chaves13Texto_(alteracoes.nome,120,true)};
+  if(Object.prototype.hasOwnProperty.call(alteracoes,'setor'))p.retirada.setor=chaves13Texto_(alteracoes.setor,120);
+  if(Object.prototype.hasOwnProperty.call(alteracoes,'obs'))p.retirada.obs=chaves13Texto_(alteracoes.obs,1000);
+  if(Object.prototype.hasOwnProperty.call(alteracoes,'nomeDevolucao')){if(!p.devolucao)throw Error('Devolução ainda não registrada.');p.devolucao.nome=chaves13Texto_(alteracoes.nomeDevolucao,120,true);}
+  p.retificadaEm=ctx.now;result={id:p.id};
  }else throw Error('Operação de chaves inválida.');
  event.result=result;b.auditoria.push(event);b.revision++;
  chaves13Validar_(b);return {changed:true,result};
@@ -1282,7 +1294,7 @@ function chaves13Partir_(rows){
  return out;
 }
 function chaves13Painel_(b,serviceId){
- return {revision:b.revision,viaturas:b.viaturas,protocolos:b.protocolos.slice(-20),movimentos:chaves13Movimentos_(b).slice(0,20),abertos:b.protocolos.filter(p=>!p.devolucao),resumo:chaves13Resumo_(b,serviceId),serviceId};
+ return {schemaChaves:14,revision:b.revision,viaturas:b.viaturas,protocolos:b.protocolos.slice(-20),movimentos:chaves13Movimentos_(b).slice(0,20),abertos:b.protocolos.filter(p=>!p.devolucao),sugestoes:chaves13Sugestoes_(b),resumo:chaves13Resumo_(b,serviceId),serviceId};
 }
 function chaves13GravarSegmentado_(p,b,serviceId,anterior=null,afetados=null){
  chaves13Validar_(b);
@@ -1333,7 +1345,7 @@ function chaves13Ler_(p){
 }
 function chaves13MesesAfetados_(b,op,r){
  const event=b.auditoria[b.auditoria.length-1],affected=new Set(['auditoria:'+chaves13Mes_(event.em)]);
- if(['retirar','devolver'].includes(op.tipo)){
+ if(['retirar','devolver','retificar'].includes(op.tipo)){
   const item=b.protocolos.find(p=>p.id===r.id);
   if(!item)throw Error('Movimentação ausente.');
   affected.add('protocolos:'+chaves13Mes_(item.retirada.em));
@@ -1400,17 +1412,24 @@ function conferirBackupChavesSIGEP13(nome){
   console.log(JSON.stringify(resultado));return resultado;
  });
 }
-function chaves13Ordem_(a,b){return String(b.em).localeCompare(String(a.em))||b.id.localeCompare(a.id);}
+function chaves13Ordem_(a,b){return String(b.confirmadaEm||b.em).localeCompare(String(a.confirmadaEm||a.em))||String(b.em).localeCompare(String(a.em))||b.id.localeCompare(a.id);}
 function chaves13Linhas_(p){
- const m=p.retirada.militar,extra=p.retirada.setor?{setor:p.retirada.setor,localizacaoInicial:!!p.retirada.localizacaoInicial}: {},rows=[{id:p.id+':r',tipo:'Retirada',em:p.retirada.em,veiculo:p.veiculo,militar:m,retiradaEm:p.retirada.em,...extra}];
- if(p.devolucao)rows.push({id:p.id+':d',tipo:'Devolução',em:p.devolucao.em,veiculo:p.veiculo,militar:m,retiradaEm:p.retirada.em,...extra});
+ const r=p.retirada,d=p.devolucao,base={protocolo:p.numero||p.id,protocoloId:p.id,versao:p.retificadaEm||d?.confirmadaEm||r.confirmadaEm||'',veiculo:p.veiculo,militar:r.militar,retiradaEm:r.em,devolucaoEm:d?.em||'',nomeDevolucao:d?.nome||'',setor:r.setor||'',obs:r.obs||'',responsavelRetirada:r.por||null,responsavelDevolucao:d?.por||null,localizacaoInicial:!!r.localizacaoInicial,situacao:d?'Devolvida':'Retirada',retificadaEm:p.retificadaEm||''};
+ const rows=[{...base,id:p.id+':r',tipo:'Retirada',em:r.em,confirmadaEm:r.confirmadaEm||r.em}];
+ if(d)rows.push({...base,id:p.id+':d',tipo:'Devolução',em:d.em,confirmadaEm:d.confirmadaEm||d.em});
  return rows;
+}
+function chaves13Sugestoes_(b){
+ const nomes=new Map(),setores=new Map();
+ const put=(map,value)=>{const v=String(value||'').trim();if(v)map.set(chaves13BuscaNorm_(v),v);};
+ for(const p of b.protocolos){put(nomes,p.retirada.militar?.nome);put(nomes,p.devolucao?.nome);put(setores,p.retirada.setor);}
+ return {nomes:[...nomes.values()].slice(-2000),setores:[...setores.values()].slice(-1000)};
 }
 function chaves13Movimentos_(b){return b.protocolos.flatMap(chaves13Linhas_).sort(chaves13Ordem_);}
 function chaves13Mes_(em){return Utilities.formatDate(new Date(em),'America/Campo_Grande','yyyy-MM');}
 // Índice derivado mensal; a fonte oficial é o manifesto segmentado ou o legado antes da migração.
 // Invalida antes de gravar a fonte e publica somente após concluir o índice.
-function chaves13IndiceKey_(p){return 'SIGEP_CHAVES_INDICE_V1_'+p.getId();}
+function chaves13IndiceKey_(p){return 'SIGEP_CHAVES_INDICE_V2_'+p.getId();}
 function chaves13IndiceMeta_(p){
  const raw=PropertiesService.getScriptProperties().getProperty(chaves13IndiceKey_(p));
  if(!raw)return null;
@@ -1418,7 +1437,7 @@ function chaves13IndiceMeta_(p){
  if(m.version!==1||!Number.isSafeInteger(m.revision)||m.revision<0||!Array.isArray(m.meses)||m.meses.some(x=>!/^\d{4}-(0[1-9]|1[0-2])$/.test(x))||new Set(m.meses).size!==m.meses.length)throw Error('Índice de chaves inválido.');
  return m;
 }
-function chaves13IndicePasta_(p){return pasta_(p,'Índice mensal de chaves v13');}
+function chaves13IndicePasta_(p){return pasta_(p,'Índice mensal de chaves v14');}
 function chaves13IndiceLerMes_(p,mes){
  mesValido_(mes);
  const f=arquivo_(p,mes+'.json');
@@ -1436,7 +1455,7 @@ function chaves13IndiceReconstruir_(p,b){
  PropertiesService.getScriptProperties().deleteProperty(chaves13IndiceKey_(p));
  const dir=chaves13IndicePasta_(p),groups=new Map();
  for(const row of chaves13Movimentos_(b)){
-  const mes=chaves13Mes_(row.em);
+  const mes=chaves13Mes_(row.confirmadaEm||row.em);
   if(!groups.has(mes))groups.set(mes,[]);
   groups.get(mes).push(row);
  }
@@ -1446,15 +1465,15 @@ function chaves13IndiceReconstruir_(p,b){
 function chaves13IndiceAtualizar_(p,b,meta,op,result){
  if(!meta||meta.revision!==b.revision-1)return chaves13IndiceReconstruir_(p,b);
  const meses=meta.meses.slice();
- if(['retirar','devolver'].includes(op.tipo)){
-  const reg=b.protocolos.find(x=>x.id===result.id);
-  if(!reg)throw Error('Movimentação ausente no índice.');
-  const row=chaves13Linhas_(reg).find(x=>x.tipo===(op.tipo==='retirar'?'Retirada':'Devolução'));
-  if(!row)throw Error('Movimentação ausente no índice.');
-  const mes=chaves13Mes_(row.em),dir=chaves13IndicePasta_(p);
-  const rows=meses.includes(mes)?chaves13IndiceLerMes_(dir,mes):[];
-  json_(dir,mes+'.json',[...rows.filter(x=>x.id!==row.id),row].sort(chaves13Ordem_));
-  meses.push(mes);
+ if(['retirar','devolver','retificar'].includes(op.tipo)){
+  const reg=b.protocolos.find(x=>x.id===result.id);if(!reg)throw Error('Movimentação ausente no índice.');
+  const groups=new Map(),dir=chaves13IndicePasta_(p);
+  for(const row of chaves13Linhas_(reg)){
+   const mes=chaves13Mes_(row.confirmadaEm||row.em);
+   if(!groups.has(mes))groups.set(mes,meses.includes(mes)?chaves13IndiceLerMes_(dir,mes):[]);
+   groups.set(mes,[...groups.get(mes).filter(x=>x.id!==row.id),row]);meses.push(mes);
+  }
+  for(const [mes,rows] of groups)json_(dir,mes+'.json',rows.sort(chaves13Ordem_));
  }
  return chaves13IndicePublicar_(p,b,meses);
 }
@@ -1471,16 +1490,18 @@ function chaves13Pagina_(b,f,lerLinhas=null){
  if(!f||typeof f!=='object'||Array.isArray(f))throw Error('Filtro inválido.');
  const q=chaves13BuscaNorm_(chaves13Texto_(f.q,120)),ano=chaves13Texto_(f.ano,4),mes=chaves13Texto_(f.mes,2),tipo=chaves13Texto_(f.tipo,10);
  if(ano&&!/^\d{4}$/.test(ano)||mes&&!/^(0[1-9]|1[0-2])$/.test(mes)||tipo&&!['Retirada','Devolução'].includes(tipo))throw Error('Filtro inválido.');
+ const situacao=chaves13Texto_(f.situacao,12),inicio=chaves13Texto_(f.inicio,10),fim=chaves13Texto_(f.fim,10);
+ if(situacao&&!['Retirada','Devolvida'].includes(situacao)||inicio&&!/^\d{4}-\d{2}-\d{2}$/.test(inicio)||fim&&!/^\d{4}-\d{2}-\d{2}$/.test(fim)||inicio&&fim&&inicio>fim)throw Error('Período ou situação inválidos.');
  const cursor=f.cursor;
  if(cursor&&(typeof cursor!=='object'||!Number.isSafeInteger(cursor.offset)||cursor.offset<0||cursor.offset%50!==0||!Number.isSafeInteger(cursor.revision)))throw Error('Página inválida.');
  if(cursor&&cursor.revision!==b.revision)return {revision:b.revision,rows:[],next:null,changed:true};
  const offset=cursor?.offset||0,rows=[],tokens=q.split(/\s+/).filter(Boolean);
  let count=0;
- for(const m of lerLinhas?lerLinhas(ano,mes):chaves13Movimentos_(b)){
-  if(tipo&&m.tipo!==tipo)continue;
-  if(!lerLinhas&&(ano||mes)){const d=chaves13Mes_(m.em);if(ano&&d.slice(0,4)!==ano||mes&&d.slice(5,7)!==mes)continue;}
-  const hay=chaves13BuscaNorm_([m.veiculo.prefixo,m.veiculo.placa,m.veiculo.modelo,m.veiculo.secao,m.veiculo.unidade,m.militar?.nome,m.militar?.matricula,m.militar?.graduacao,m.setor].join(' '));
-  if(!tokens.every(t=>hay.includes(t)))continue;
+ for(const m of lerLinhas?lerLinhas('',''):chaves13Movimentos_(b)){
+  if(tipo&&m.tipo!==tipo||situacao&&m.situacao!==situacao)continue;
+  if(ano||mes||inicio||fim){const d=Utilities.formatDate(new Date(m.em),'America/Campo_Grande','yyyy-MM-dd');if(ano&&d.slice(0,4)!==ano||mes&&d.slice(5,7)!==mes||inicio&&d<inicio||fim&&d>fim)continue;}
+  const hay=chaves13BuscaNorm_([m.protocolo,m.id,m.veiculo.prefixo,m.veiculo.placa,m.veiculo.modelo,m.veiculo.secao,m.veiculo.unidade,m.militar?.nome,m.nomeDevolucao,m.setor,m.obs].join(' ')),compact=hay.replace(/[^A-Z0-9]/g,'');
+  if(!tokens.every(t=>hay.includes(t)||Boolean(t.replace(/[^A-Z0-9]/g,''))&&compact.includes(t.replace(/[^A-Z0-9]/g,''))))continue;
   if(count++<offset)continue;
   rows.push(m);if(rows.length===51)break;
  }
@@ -1505,14 +1526,14 @@ function chaves13Consultar_(){
  verificarConta_(false);
  return exclusivo_(()=>{const p=pastas_(),a=lerEstado_(p[0]),id=a.snapshot?sigepEpoch_(a.snapshot):'primeiro',manifesto=chaves13Manifesto_(p[0]);
  // A consulta normal não precisa ler os blocos históricos quando o turno coincide.
- if(manifesto?.painel?.serviceId===id)return {...manifesto.painel,viaturas:manifesto.viaturas};
+ if(manifesto?.painel?.serviceId===id&&manifesto.painel.schemaChaves===14)return {...manifesto.painel,viaturas:manifesto.viaturas};
  const b=chaves13Ler_(p[0]);let movimentos=[];
  try{
   const meta=chaves13IndiceMeta_(p[0]);
   if(!meta||meta.revision!==b.revision)throw Error('Índice ainda não confirmado.');
   for(const row of chaves13IndiceLinhas_(p[0],meta)){movimentos.push(row);if(movimentos.length===20)break;}
  }catch(_){movimentos=chaves13Movimentos_(b).slice(0,20);}
- return {revision:b.revision,viaturas:b.viaturas,protocolos:b.protocolos.slice(-20),movimentos,abertos:b.protocolos.filter(p=>!p.devolucao),resumo:chaves13Resumo_(b,id),serviceId:id};});
+ return {...chaves13Painel_(b,id),movimentos};});
 }
 function chaves13Operar_(op){
  verificarConta_(false);
