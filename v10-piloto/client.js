@@ -418,11 +418,10 @@ function clienteNuvemSIGEP_() {
     const modoAviso=el('p','ent-mode',emailPronto?'O modo de envio será confirmado antes do encaminhamento.':'');etapa3.insertBefore(modoAviso,etapa4);
     const f=el('input','ent-file');f.type='file';f.accept='.pdf,application/pdf';f.id='sigep-pdf-assinado';f.setAttribute('aria-label','Selecionar PDF assinado pelo Gov.br');etapa2.append(f);
     const arquivoEstado=el('p','ent-file-status','Nenhum PDF assinado selecionado.');arquivoEstado.id='sigep-arquivo-status13';f.setAttribute('aria-describedby',arquivoEstado.id);etapa2.append(arquivoEstado);
-    const codigoLabel=el('label','ent-code','Código de autorização do envio');const codigo=document.createElement('input');codigo.type='password';codigo.autocomplete='off';codigo.maxLength=200;codigoLabel.append(codigo);codigoLabel.hidden=true;codigoLabel.style.display='none';etapa4.append(codigoLabel);
     const situacao=el('p','ent-status',pendingClose?.id===id?'Arquivamento no Drive pendente. Você já pode assinar e selecionar o PDF.':'Selecione o PDF assinado e confirme o encaminhamento.');situacao.setAttribute('role','status');etapa4.append(situacao);
     const concluido=data=>['simulado','enviado','envio_incerto','enviando'].includes(data?.status);
     const pdfSelecionadoValido=file=>Boolean(file&&file.size>0&&file.size<=8*1024*1024&&file.name.toLowerCase().endsWith('.pdf'));
-    const atualizarBotao=()=>{const data=ultimoEnvio,temAnexo=Boolean(data?.anexo),file=f.files?.[0],novo=Boolean(file),valido=pdfSelecionadoValido(file);arquivoEstado.textContent=novo?(valido?'PDF selecionado: '+file.name:'Selecione um arquivo PDF de até 8 MB.'):temAnexo?'PDF assinado arquivado no Drive.':'Nenhum PDF assinado selecionado.';arquivoEstado.className='ent-file-status'+((valido||temAnexo&&!novo)?' ent-ok':'');bloquearEntrega(enviar,invalidada||!navigator.onLine||pendingClose?.id===id||concluido(data)||(!temAnexo&&!novo)||(novo&&!valido)||(data?.modo==='real'&&!codigo.value.trim()));};
+    const atualizarBotao=()=>{const data=ultimoEnvio,temAnexo=Boolean(data?.anexo),file=f.files?.[0],novo=Boolean(file),valido=pdfSelecionadoValido(file);arquivoEstado.textContent=novo?(valido?'PDF selecionado: '+file.name:'Selecione um arquivo PDF de até 8 MB.'):temAnexo?'PDF assinado arquivado no Drive.':'Nenhum PDF assinado selecionado.';arquivoEstado.className='ent-file-status'+((valido||temAnexo&&!novo)?' ent-ok':'');bloquearEntrega(enviar,invalidada||!navigator.onLine||pendingClose?.id===id||concluido(data)||(!temAnexo&&!novo)||(novo&&!valido));};
     const enviar=btn('Encaminhar Parte Diária',async()=>{
       info.textContent='';
       if(invalidada||pendingClose?.id===id)throw Error('O arquivamento ainda não foi confirmado.');
@@ -432,13 +431,10 @@ function clienteNuvemSIGEP_() {
       if(!atual||invalidada)return;
       if(concluido(atual))return;
       if(anterior&&atual.modo!==anterior.modo)throw Error('A autorização mudou. Confira a tela e confirme novamente.');
-      // Se o primeiro clique revelar o modo real, mostrar o código antes de enviar.
-      if(atual.modo==='real'&&!codigo.value.trim()){situacao.textContent='Informe o código de autorização e clique em Enviar e-mail à P3.';codigo.focus();return;}
       const file=f.files?.[0];
       if(file&&!pdfSelecionadoValido(file))throw Error('Selecione um PDF de até 8 MB.');
       if(!file&&!atual.anexo)throw Error('Anexe o PDF assinado.');
-      const real=atual.modo==='real',token=real?codigo.value:'';
-      if(real&&!token.trim())throw Error('Informe o código de autorização.');
+      const real=atual.modo==='real';
       if(!confirm(real?'Enviar a Parte Diária com o PDF assinado para '+atual.destinatario+'?':'Confirmar a simulação de encaminhamento? Nenhum e-mail real será enviado.'))return;
       try{
         let sha=atual.anexo?.sha256;
@@ -451,12 +447,11 @@ function clienteNuvemSIGEP_() {
         if(!sha||invalidada)throw Error('Anexo não confirmado. Confira novamente.');
         situacao.textContent=real?'Enviando a Parte Diária…':'Registrando simulação…';
         // A autorização, o hash do anexo e a idempotência são revalidados pelo servidor.
-        const recibo=await rpc('encaminharP313',month,id,sha,atual.modo,token,true);
+        const recibo=await rpc('encaminharP313',month,id,sha,atual.modo,'',true);
         if(!recibo||recibo.status!==(real?'enviado':'simulado'))throw Error('Resultado não confirmado. Consulte a situação antes de repetir.');
         f.value='';
         aplicarEnvio13({...atual,...recibo,destinatario:recibo.destino||atual.destinatario,modo:atual.modo});
       }catch(e){try{await consultarEnvio13();}catch(_){}throw e;}
-      finally{codigo.value='';}
     },footerRow);enviar.classList.add('ent-send');bloquearEntrega(enviar,true);
     function atualizarProgresso13(){
       const file=f.files?.[0],valido=pdfSelecionadoValido(file);
@@ -466,7 +461,7 @@ function clienteNuvemSIGEP_() {
       progresso.textContent=invalidada?'Confira os dados do serviço antes de continuar.':finalizado?(ultimoEnvio.status==='enviado'?'Encaminhamento concluído.':'Simulação concluída — nenhum e-mail foi enviado.'):pronto?'PDF selecionado. Confira o e-mail e encaminhe à P3.':'Próximo passo: assine no Gov.br e anexe o PDF assinado.';
       progresso.classList.toggle('ent-complete',finalizado);
     }
-    f.addEventListener('change',()=>{atualizarBotao();atualizarProgresso13();});codigo.addEventListener('input',atualizarBotao);
+    f.addEventListener('change',()=>{atualizarBotao();atualizarProgresso13();});
     const arquivoAcoes=el('div','ent-actions');etapa2.append(arquivoAcoes);const baixarAssinado=btn('Baixar PDF assinado arquivado',async()=>downloadPdf13(await rpc('baixarAssinado13',month,id)),arquivoAcoes);baixarAssinado.hidden=true;bloquearEntrega(baixarAssinado,true);
     function aplicarEnvio13(data){
       if(!dialog.isConnected||invalidada)return;
@@ -474,8 +469,7 @@ function clienteNuvemSIGEP_() {
       const real=data.modo==='real',fim=concluido(data);
       modoAviso.textContent=real?'Envio direto pela conta de Coxim.':'Modo de teste — nenhum e-mail real será enviado.';
       modoAviso.style.color=real?'#19753b':'#91600c';enviar.textContent=real?'Enviar e-mail à P3':'Simular envio à P3';
-      codigoLabel.hidden=!real||fim;codigoLabel.style.display=real&&!fim?'block':'none';
-      f.disabled=fim;codigo.disabled=fim;
+      f.disabled=fim;
       situacao.textContent=data.erroAnexo||(data.status==='enviado'?'E-mail enviado pelo serviço de e-mail em '+new Date(data.enviadoEm).toLocaleString('pt-BR',{timeZone:'America/Campo_Grande'})+'.':data.status==='simulado'?'Simulação registrada. Nenhum e-mail real enviado.':fim?'Tentativa de envio sem confirmação. Consulte o administrador; não reenvie.':data.anexo?'PDF assinado arquivado. Confira antes de encaminhar.':'Selecione o PDF assinado.');
       baixarAssinado.hidden=!data.anexo;bloquearEntrega(baixarAssinado,!data.anexo);atualizarBotao();atualizarProgresso13();
     }
@@ -492,7 +486,7 @@ function clienteNuvemSIGEP_() {
     document.body.append(dialog);dialog.showModal();
     // Apenas observar a conclusão local do arquivamento. Não consultar o Drive a cada intervalo.
     let estavaPendente=pendingClose?.id===id;
-    const invalidar=e=>{if(e.detail?.id!==id||e.detail?.month!==month)return;invalidada=true;consultaEnvioSeq++;f.disabled=true;codigo.disabled=true;bloquearEntrega(baixarAssinado,true);atualizarBotao();info.textContent=e.detail.motivo+' Não encaminhe este PDF. Encerre novamente após conferir os dados.';situacao.textContent='Encerramento não confirmado.';atualizarProgresso13();};
+    const invalidar=e=>{if(e.detail?.id!==id||e.detail?.month!==month)return;invalidada=true;consultaEnvioSeq++;f.disabled=true;bloquearEntrega(baixarAssinado,true);atualizarBotao();info.textContent=e.detail.motivo+' Não encaminhe este PDF. Encerre novamente após conferir os dados.';situacao.textContent='Encerramento não confirmado.';atualizarProgresso13();};
     window.addEventListener('sigep-entrega-invalidada13',invalidar);
     const observar=()=>{
       if(invalidada)return;
