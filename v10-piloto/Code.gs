@@ -1707,11 +1707,31 @@ function autorizarEnvioSIGEP13(){
  if(CONTA_SIGEP!=='bpmcoxim@gmail.com')throw Error('Use exclusivamente a conta de Coxim.');
  const quota=MailApp.getRemainingDailyQuota();console.log('Autorização de envio disponível. Cota restante: '+quota);return quota;
 }
+// Executar uma única vez pelo administrador no editor do Apps Script; não envia e-mail.
+function ativarEnvioDefinitivoSIGEP14(){
+ verificarConta_(true);
+ if(SIGEP_AMBIENTE!=='producao'||CONTA_SIGEP!=='bpmcoxim@gmail.com')throw Error('Ative apenas no projeto institucional de produção.');
+ return exclusivo_(()=>{
+  const raiz=raizTeste_(),p=pastas_(),props=PropertiesService.getScriptProperties(),root=raiz.getId();
+  if(!p[0]||p[0].getSharingAccess()!==DriveApp.Access.PRIVATE||p[1].getSharingAccess()!==DriveApp.Access.PRIVATE)throw Error('Confira a configuração privada da produção.');
+  const quota=MailApp.getRemainingDailyQuota();
+  if(quota<1)throw Error('Cota de envio indisponível. Nenhuma ativação foi realizada.');
+  const anterior=props.getProperty('SIGEP_ENVIO_REAL_DESDE')||'';
+  const manter=props.getProperty('SIGEP_ENVIO_REAL_P3')==='SIM'&&props.getProperty('SIGEP_ENVIO_REAL_RAIZ_ID')===root&&Number.isFinite(Date.parse(anterior));
+  const desde=manter?anterior:new Date().toISOString();
+  let codigo=props.getProperty('SIGEP_ENVIO_CODIGO')||'';
+  if(codigo.length<32||codigo.length>200)codigo=Utilities.getUuid().replace(/-/g,'')+Utilities.getUuid().replace(/-/g,'');
+  props.setProperties({SIGEP_ENVIO_REAL_P3:'SIM',SIGEP_ENVIO_REAL_RAIZ_ID:root,SIGEP_ENVIO_REAL_DESDE:desde,SIGEP_ENVIO_CODIGO:codigo});
+  const resumo={modo:'real',destinatario:'p3_5bpm@pm.ms.gov.br',remetente:CONTA_SIGEP,desde,cotaRestante:quota};
+  console.log('ENVIO REAL HABILITADO. '+JSON.stringify(resumo)+' Consulte SIGEP_ENVIO_CODIGO nas propriedades do script. Nenhum e-mail foi disparado.');
+  return resumo;
+ });
+}
 function modoEnvioP313_(entry){
  const p=PropertiesService.getScriptProperties(),desde=Date.parse(p.getProperty('SIGEP_ENVIO_REAL_DESDE')||''),fechado=Date.parse(entry.closedAt||'');
  // Nunca habilitar o envio por parâmetro vindo do navegador. A ativação é uma decisão administrativa.
  const code=p.getProperty('SIGEP_ENVIO_CODIGO')||'',root=p.getProperty(SIGEP_RAIZ_PROP)||'';
- return CONTA_SIGEP==='bpmcoxim@gmail.com'&&p.getProperty('SIGEP_ENVIO_REAL_P3')==='SIM'&&root&&p.getProperty('SIGEP_ENVIO_REAL_RAIZ_ID')===root&&code.length>=32&&Number.isFinite(desde)&&Number.isFinite(fechado)&&fechado>=desde?'real':'homologacao';
+ return SIGEP_AMBIENTE==='producao'&&CONTA_SIGEP==='bpmcoxim@gmail.com'&&p.getProperty('SIGEP_ENVIO_REAL_P3')==='SIM'&&root&&p.getProperty('SIGEP_ENVIO_REAL_RAIZ_ID')===root&&code.length>=32&&code.length<=200&&Number.isFinite(desde)&&Number.isFinite(fechado)&&fechado>=desde?'real':'homologacao';
 }
 function envioStatus13_(month,id){
  verificarConta_(false);
