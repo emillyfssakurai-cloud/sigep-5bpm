@@ -1190,11 +1190,12 @@ function chaves13Aplicar_(b,op,ctx){
  if(anterior){if(anterior.request!==request)throw Error('Identificador reutilizado.');return {changed:false,result:anterior.result};}
  const byId=id=>b.viaturas.find(v=>v.id===id);
  const aberto=id=>b.protocolos.find(p=>p.viaturaId===id&&!p.devolucao);
- const event={opId,tipo,request,em:ctx.now,por:ctx.actor,serviceId:ctx.serviceId};
+ const porLocal=op.v14===true&&op.actorLocal?{nome:chaves13Texto_(op.actorLocal.nome,120,true),graduacao:chaves13Texto_(op.actorLocal.graduacao,40)}:null;
+ const event={opId,tipo,request,em:ctx.now,por:ctx.actor,serviceId:ctx.serviceId,...(porLocal?{porLocal}:{})};
  let result;
  if(tipo==='cadastrar'||tipo==='editar'){
   const v=chaves13Viatura_(op.viatura),old=byId(v.id);
-  if(old&&op.v14===true&&op.baseUpdatedAt!==undefined&&String(old.updatedAt||'')!==String(op.baseUpdatedAt||''))throw Error('Cadastro alterado em outro computador. Confira antes de retificar.');
+  // Alterações de cadastro válidas são ordenadas pela confirmação do servidor. Não substituir protocolos nem dados históricos.
   if(tipo==='cadastrar'&&old||tipo==='editar'&&!old)throw Error('Cadastro existente ou não localizado.');
   if(b.viaturas.some(p=>p.id!==v.id&&chaves13Placa_(p.placa)===v.placa))throw Error('Placa já cadastrada.');
   if(old&&aberto(old.id)&&(old.placa!==v.placa||old.unidade!==v.unidade))throw Error('Devolva a chave antes de modificar a identificação da viatura.');
@@ -1218,7 +1219,7 @@ function chaves13Aplicar_(b,op,ctx){
   const simples=Object.prototype.hasOwnProperty.call(op,'nome')||Object.prototype.hasOwnProperty.call(op,'setor');
   if(inicial&&!simples)throw Error('Informe o nome da localização inicial.');
   const militar=simples?{nome:chaves13Texto_(op.nome,120,true),matricula:'',graduacao:''}:chaves13Militar_(op.militar),setor=simples?chaves13Texto_(op.setor,120,op.v14!==true):'',finalidade=simples?'':chaves13Texto_(op.finalidade,300,true),obs=chaves13Texto_(op.obs,1000);
-  const protocol={id:opId,numero:opId,viaturaId:id,veiculo:{prefixo:v.prefixo,placa:v.placa,secao:v.secao,unidade:v.unidade,modelo:v.modelo},retirada:{em:chaves13Momento_(op,ctx),confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,militar,finalidade,obs,...(simples?{setor,localizacaoInicial:inicial}:{})},devolucao:null};
+  const protocol={id:opId,numero:opId,viaturaId:id,veiculo:{prefixo:v.prefixo,placa:v.placa,secao:v.secao,unidade:v.unidade,modelo:v.modelo},retirada:{em:chaves13Momento_(op,ctx),confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,...(porLocal?{porLocal}:{}),militar,finalidade,obs,...(simples?{setor,localizacaoInicial:inicial}:{})},devolucao:null};
   b.protocolos.push(protocol);result={id:protocol.id};
  }else if(tipo==='devolver'){
   const id=chaves13Id_(op.protocoloId),p=b.protocolos.find(r=>r.id===id);
@@ -1226,7 +1227,7 @@ function chaves13Aplicar_(b,op,ctx){
   // A devolução exige somente o ID interno da retirada; horário confirmado pelo servidor.
   const em=chaves13Momento_(op,ctx);
   if(Date.parse(em)<Date.parse(p.retirada.em))throw Error('O horário da devolução é anterior ao da retirada. Confira o relógio do dispositivo.');
-  p.devolucao={em,confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,nome:chaves13Texto_(op.nomeDevolucao,120,op.v14===true),condicao:'Disponível',obs:''};
+  p.devolucao={em,confirmadaEm:ctx.now,serviceId:ctx.serviceId,por:ctx.actor,...(porLocal?{porLocal}:{}),nome:chaves13Texto_(op.nomeDevolucao,120,op.v14===true),condicao:'Disponível',obs:''};
   const v=byId(p.viaturaId);v.condicao='Disponível';result={id};
  }else if(tipo==='retificar'){
   const p=b.protocolos.find(x=>x.id===chaves13Id_(op.protocoloId));if(!p)throw Error('Protocolo não encontrado.');
@@ -1234,11 +1235,12 @@ function chaves13Aplicar_(b,op,ctx){
   const atual=p.retificadaEm||p.devolucao?.confirmadaEm||p.retirada.confirmadaEm||'';
   if(String(op.baseVersao||'')!==atual)throw Error('Protocolo atualizado em outra sessão. Consulte novamente.');
   event.original=JSON.parse(JSON.stringify(p));event.motivo=motivo;
-  if(Object.prototype.hasOwnProperty.call(alteracoes,'nome'))p.retirada.militar={...p.retirada.militar,nome:chaves13Texto_(alteracoes.nome,120,true)};
-  if(Object.prototype.hasOwnProperty.call(alteracoes,'setor'))p.retirada.setor=chaves13Texto_(alteracoes.setor,120);
-  if(Object.prototype.hasOwnProperty.call(alteracoes,'obs'))p.retirada.obs=chaves13Texto_(alteracoes.obs,1000);
-  if(Object.prototype.hasOwnProperty.call(alteracoes,'nomeDevolucao')){if(!p.devolucao)throw Error('Devolução ainda não registrada.');p.devolucao.nome=chaves13Texto_(alteracoes.nomeDevolucao,120,true);}
-  p.retificadaEm=ctx.now;result={id:p.id};
+  const next=JSON.parse(JSON.stringify(p));
+  if(Object.prototype.hasOwnProperty.call(alteracoes,'nome'))next.retirada.militar={...next.retirada.militar,nome:chaves13Texto_(alteracoes.nome,120,true)};
+  if(Object.prototype.hasOwnProperty.call(alteracoes,'setor'))next.retirada.setor=chaves13Texto_(alteracoes.setor,120);
+  if(Object.prototype.hasOwnProperty.call(alteracoes,'obs'))next.retirada.obs=chaves13Texto_(alteracoes.obs,1000);
+  if(Object.prototype.hasOwnProperty.call(alteracoes,'nomeDevolucao')){if(!next.devolucao)throw Error('Devolução ainda não registrada.');next.devolucao.nome=chaves13Texto_(alteracoes.nomeDevolucao,120,true);}
+  next.retificadaEm=ctx.now;b.protocolos[b.protocolos.indexOf(p)]=next;result={id:p.id};
  }else throw Error('Operação de chaves inválida.');
  event.result=result;b.auditoria.push(event);b.revision++;
  chaves13Validar_(b);return {changed:true,result};
@@ -1414,7 +1416,7 @@ function conferirBackupChavesSIGEP13(nome){
 }
 function chaves13Ordem_(a,b){return String(b.confirmadaEm||b.em).localeCompare(String(a.confirmadaEm||a.em))||String(b.em).localeCompare(String(a.em))||b.id.localeCompare(a.id);}
 function chaves13Linhas_(p){
- const r=p.retirada,d=p.devolucao,base={protocolo:p.numero||p.id,protocoloId:p.id,versao:p.retificadaEm||d?.confirmadaEm||r.confirmadaEm||'',veiculo:p.veiculo,militar:r.militar,retiradaEm:r.em,devolucaoEm:d?.em||'',nomeDevolucao:d?.nome||'',setor:r.setor||'',obs:r.obs||'',responsavelRetirada:r.por||null,responsavelDevolucao:d?.por||null,localizacaoInicial:!!r.localizacaoInicial,situacao:d?'Devolvida':'Retirada',retificadaEm:p.retificadaEm||''};
+ const r=p.retirada,d=p.devolucao,base={protocolo:p.numero||p.id,protocoloId:p.id,versao:p.retificadaEm||d?.confirmadaEm||r.confirmadaEm||'',veiculo:p.veiculo,militar:r.militar,retiradaEm:r.em,devolucaoEm:d?.em||'',nomeDevolucao:d?.nome||'',setor:r.setor||'',obs:r.obs||'',responsavelRetirada:r.porLocal||r.por||null,responsavelDevolucao:d?.porLocal||d?.por||null,localizacaoInicial:!!r.localizacaoInicial,situacao:d?'Devolvida':'Retirada',retificadaEm:p.retificadaEm||''};
  const rows=[{...base,id:p.id+':r',tipo:'Retirada',em:r.em,confirmadaEm:r.confirmadaEm||r.em}];
  if(d)rows.push({...base,id:p.id+':d',tipo:'Devolução',em:d.em,confirmadaEm:d.confirmadaEm||d.em});
  return rows;
@@ -1535,29 +1537,48 @@ function chaves13Consultar_(){
  }catch(_){movimentos=chaves13Movimentos_(b).slice(0,20);}
  return {...chaves13Painel_(b,id),movimentos};});
 }
-function chaves13Operar_(op){
+function chaves13IndiceAtualizarLote14_(p,b,meta,revisionInicial,ids){
+ if(!meta||meta.revision!==revisionInicial)return chaves13IndiceReconstruir_(p,b);
+ const meses=meta.meses.slice(),groups=new Map(),dir=chaves13IndicePasta_(p);
+ for(const reg of b.protocolos.filter(r=>ids.has(r.id)))for(const row of chaves13Linhas_(reg)){
+  const mes=chaves13Mes_(row.confirmadaEm||row.em);
+  if(!groups.has(mes))groups.set(mes,meses.includes(mes)?chaves13IndiceLerMes_(dir,mes):[]);
+  const group=groups.get(mes);const index=group.findIndex(x=>x.id===row.id);
+  if(index>=0)group[index]=row;else group.push(row);meses.push(mes);
+ }
+ for(const [mes,rows] of groups)json_(dir,mes+'.json',rows.sort(chaves13Ordem_));
+ return chaves13IndicePublicar_(p,b,meses);
+}
+function chaves13Operar_(input){
  verificarConta_(false);
+ const lote=Array.isArray(input),ops=lote?input:[input];
+ if(!ops.length||ops.length>30||ops.some(x=>!x||typeof x!=='object'||Array.isArray(x)))throw Error('Lote inválido.');
  return exclusivo_(()=>{
-  const p=pastas_(),anterior=chaves13Manifesto_(p[0]),b=chaves13Ler_(p[0]),a=lerEstado_(p[0]);
-  // Uma resposta perdida não transforma uma operação já confirmada em nova operação.
-  const confirmado=b.auditoria.find(e=>e.opId===op?.opId);
-  if(confirmado){
-   if(confirmado.request!==JSON.stringify(op))throw Error('Identificador reutilizado.');
-   return {...confirmado.result,saved:true,revision:b.revision,alreadyApplied:true};
+  const p=pastas_(),anterior=chaves13Manifesto_(p[0]),b=chaves13Ler_(p[0]),a=lerEstado_(p[0]),revisionInicial=b.revision;
+  const serviceId=a.snapshot?sigepEpoch_(a.snapshot):'primeiro',resultados=[],afetados=new Set(),ids=new Set();
+  let erro='';
+  for(const op of ops){
+   try{
+    const confirmado=b.auditoria.find(e=>e.opId===op.opId);
+    if(confirmado){if(confirmado.request!==JSON.stringify(op))throw Error('Identificador reutilizado.');resultados.push({...confirmado.result,opId:op.opId,saved:true,alreadyApplied:true});continue;}
+    if(!a.snapshot||serviceId!==op.serviceId)throw Error('Operação de turno anterior não confirmada. Preserve o registro para conferência.');
+    const st=a.snapshot.state,actor=chaves13Militar_({nome:st.resp,matricula:st.respMat,graduacao:st.respGrad}),now=new Date();
+    const r=chaves13Aplicar_(b,op,{actor,serviceId,now:now.toISOString(),year:Utilities.formatDate(now,'America/Campo_Grande','yyyy')});
+    if(r.changed){for(const k of chaves13MesesAfetados_(b,op,r.result))afetados.add(k);if(['retirar','devolver','retificar'].includes(op.tipo))ids.add(r.result.id);}
+    resultados.push({...r.result,opId:op.opId,saved:true});
+   }catch(e){erro=String(e.message||e);break;}
   }
-  if(!a.snapshot||sigepEpoch_(a.snapshot)!==op?.serviceId)throw Error('Operação de turno anterior não confirmada. Preserve o registro para conferência; não será atribuída ao turno atual.');
-  const s=a.snapshot.state,actor=chaves13Militar_({nome:s.resp,matricula:s.respMat,graduacao:s.respGrad}),now=new Date();
-  const r=chaves13Aplicar_(b,op,{actor,serviceId:op.serviceId,now:now.toISOString(),year:Utilities.formatDate(now,'America/Campo_Grande','yyyy')});
-  if(r.changed){
-   let meta=null;try{meta=chaves13IndiceMeta_(p[0]);}catch(_){}
+  if(b.revision!==revisionInicial){
+   chaves13Validar_(b);let meta=null;try{meta=chaves13IndiceMeta_(p[0]);}catch(_){}
    PropertiesService.getScriptProperties().deleteProperty(chaves13IndiceKey_(p[0]));
-   chaves13GravarSegmentado_(p[0],b,op.serviceId,anterior,anterior?chaves13MesesAfetados_(b,op,r.result):null);
-   try{chaves13IndiceAtualizar_(p[0],b,meta,op,r.result);}catch(e){console.log('Índice de chaves será reconstruído: '+e.message);}
+   chaves13GravarSegmentado_(p[0],b,serviceId,anterior,anterior?afetados:null);
+   try{chaves13IndiceAtualizarLote14_(p[0],b,meta,revisionInicial,ids);}catch(e){console.log('Índice de chaves será reconstruído: '+e.message);}
   }
-  return {...r.result,saved:true,revision:b.revision};
+  if(lote)return {resultados,erro,revision:b.revision,painel:chaves13Painel_(b,serviceId)};
+  if(erro)throw Error(erro);
+  return {...resultados[0],revision:b.revision};
  });
 }
-
 
 // Apoio e fluxo de assinatura da versão 13. Homologação: nenhum e-mail real é enviado.
 function pdfBytes13_(blob,limite=8*1024*1024){
