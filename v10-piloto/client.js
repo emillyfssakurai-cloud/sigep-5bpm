@@ -1472,7 +1472,7 @@ function clienteNuvemSIGEP_() {
       if(op.serviceId!==serviceId)continue;
       if(['cadastrar','editar'].includes(op.tipo)){
         const old=viaturas.find(v=>v.id===op.viatura.id);if(old&&op.tipo==='cadastrar')continue;
-        if(viaturas.some(v=>v.id!==op.viatura.id&&v.placa===op.viatura.placa))continue;
+        if(viaturas.some(v=>v.id!==op.viatura.id&&keyPlateNorm(v.placa)===keyPlateNorm(op.viatura.placa)))continue;
         if(old)Object.assign(old,op.viatura);else viaturas.push({...op.viatura,ativo:true,condicao:'Não conferida'});
         mark(viaturas.find(v=>v.id===op.viatura.id));continue;
       }
@@ -1502,9 +1502,9 @@ function clienteNuvemSIGEP_() {
     return {viaturas,abertos,movimentos,resumo,pending};
   }
   function keyView13(queue){if(!queue)try{queue=keyQueue();}catch(_){queue=[];}return keyProject13(keyData||keyCached?.data||(keyFleet?{serviceId:localServiceId,viaturas:keyFleet.rows,abertos:[],protocolos:[],movimentos:keyRecent?.rows||[]}:null),queue,localServiceId);}
-  const keyPlateNorm=v=>keyNorm(v).replace(/[\s-]/g,'');
-  const keyPlateValid14=v=>/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(keyPlateNorm(v));
-  const keyPlateError14='Placa inválida. Use 7 caracteres, no formato ABC-1234 ou ABC1D23.';
+  const keyPlateNorm=v=>{const t=keyNorm(v);return t.replace(/[\s-]/g,'')||t;};
+  const keyPlateValid14=v=>{const t=String(v??'').trim();return t.length>0&&t.length<=100&&!/[\u0000-\u001f]/.test(t);};
+  const keyPlateError14='Informe a placa, prefixo ou identificação da viatura (até 100 caracteres).';
   function keyFleetCombine(confirmed,waiting){
     const map=new Map(confirmed.map(v=>[v.id,v]));for(const v of waiting)map.set(v.id,{...map.get(v.id),...v});return [...map.values()];
   }
@@ -1592,7 +1592,7 @@ function clienteNuvemSIGEP_() {
     const cache=keyLoadPanel13();if(cache&&(!keyCached||cache.data.revision>keyCached.data.revision)){keyCached=cache;if(keyData&&cache.data.revision>keyData.revision)keyData=null;}
     if(!s.resp?.trim()||!s.respMat?.trim()||!s.respGrad)throw Error('Identifique o Permanência na aba Serviço antes de registrar.');
     const queue=keyQueue();
-    if(['cadastrar','editar'].includes(tipo)){const v=fields.viatura||{},placa=keyPlateNorm(v.placa);if(!keyPlateValid14(placa))throw Error(keyPlateError14);if(!String(v.modelo||'').trim())throw Error('Informe o modelo da viatura.');if(!['4','2'].includes(String(v.rodas)))throw Error('Selecione 4 rodas ou 2 rodas.');if(keyView13(queue).viaturas.some(x=>x.id!==v.id&&keyPlateNorm(x.placa)===placa))throw Error('Placa já cadastrada.');}
+    if(['cadastrar','editar'].includes(tipo)){const v=fields.viatura||{},placa=keyPlateNorm(v.placa);if(!keyPlateValid14(v.placa))throw Error(keyPlateError14);if(!String(v.modelo||'').trim())throw Error('Informe o modelo da viatura.');if(!['4','2'].includes(String(v.rodas)))throw Error('Selecione 4 rodas ou 2 rodas.');if(keyView13(queue).viaturas.some(x=>x.id!==v.id&&keyPlateNorm(x.placa)===placa))throw Error('Placa já cadastrada.');}
     if(tipo==='retirar'&&!String(fields.nome||'').trim())throw Error('Informe quem retirou.');
     if(tipo==='inativar'&&keyView13(queue).abertos.some(p=>p.viaturaId===fields.viaturaId))throw Error('Registre a devolução antes de desativar.');
     if(tipo==='retificar'&&queue.some(r=>r.op.tipo==='retificar'&&r.op.protocoloId===fields.protocoloId))throw Error('Já existe retificação pendente para esse protocolo.');
@@ -1640,8 +1640,8 @@ function clienteNuvemSIGEP_() {
     keyDialog(old?'Editar viatura':'Cadastrar viatura',form=>{
       const v=old||{};
       const placa=keyField(form,'Placa',v.placa||''),modelo=keyField(form,'Modelo',v.modelo||'');
-      placa.maxLength=20;placa.placeholder='ABC-1234 ou ABC1D23';placa.autocapitalize='characters';placa.spellcheck=false;modelo.maxLength=100;modelo.placeholder='Ex.: S10, Lander 250';
-      placa.oninput=()=>{const start=placa.selectionStart,end=placa.selectionEnd;placa.value=placa.value.toUpperCase();if(start!==null&&end!==null)placa.setSelectionRange(start,end);placa.removeAttribute('aria-invalid');placa.style.borderColor='';};
+      placa.maxLength=100;placa.placeholder='Placa, prefixo ou identificação';placa.spellcheck=false;modelo.maxLength=100;modelo.placeholder='Ex.: S10, Lander 250';
+      placa.oninput=()=>{placa.removeAttribute('aria-invalid');placa.style.borderColor='';};
       const rodas=keyField(form,'Categoria',v.rodas==='2'?'2 rodas':v.rodas==='4'?'4 rodas':'Selecione',['Selecione','4 rodas','2 rodas']);
       const extras=document.createElement('details');extras.className='field wide';extras.append(keyText('summary','Informações complementares (opcional)'));form.append(extras);
       const vinc=keyField(extras,'Vinculação',v.vinculo==='outra'?'Outra unidade':'5º BPM',['5º BPM','Outra unidade']);
@@ -1656,11 +1656,11 @@ function clienteNuvemSIGEP_() {
         if(!modelo.value.trim()){modelo.focus();throw Error('Informe o modelo da viatura.');}
         if(!['4 rodas','2 rodas'].includes(rodas.value)){rodas.focus();throw Error('Selecione 4 rodas ou 2 rodas.');}
         if(externa&&!uni.value.trim()){extras.open=true;uni.focus();throw Error('Informe a unidade da viatura externa.');}
-        const viatura={id:v.id||newRecordId(),prefixo:v.prefixo||'',placa:keyPlateNorm(placa.value),modelo:modelo.value.trim(),rodas:rodas.value.charAt(0),secao:secao.value.trim(),vinculo:externa?'outra':'bpm',unidade:externa?uni.value.trim():'5º BPM',motivo:motivo.value.trim(),guarda:guarda.value.trim()||'Permanência',obs:obs.value.trim()};
+        const viatura={id:v.id||newRecordId(),prefixo:v.prefixo||'',placa:placa.value.trim(),modelo:modelo.value.trim(),rodas:rodas.value.charAt(0),secao:secao.value.trim(),vinculo:externa?'outra':'bpm',unidade:externa?uni.value.trim():'5º BPM',motivo:motivo.value.trim(),guarda:guarda.value.trim()||'Permanência',obs:obs.value.trim()};
         const pendentes=keyQueue().filter(r=>['cadastrar','editar'].includes(r.op.tipo));
         if(pendentes.some(r=>r.op.viatura.id===viatura.id))throw Error('Aguarde a confirmação do cadastro anterior.');
         const all=keyView13().viaturas;
-        if(all.some(x=>x.id!==viatura.id&&keyPlateNorm(x.placa)===viatura.placa)){placa.focus();throw Error('Esta placa já está cadastrada, inclusive se o cadastro estiver inativo.');}
+        if(all.some(x=>x.id!==viatura.id&&keyPlateNorm(x.placa)===keyPlateNorm(viatura.placa))){placa.focus();throw Error('Esta placa já está cadastrada, inclusive se o cadastro estiver inativo.');}
         await keyEnqueue(old?'editar':'cadastrar',{viatura,...(old?{baseUpdatedAt:v.updatedAt||''}:{})});
         keySelectedId=viatura.id;keySearch=viatura.placa;keyRodasFiltro13=viatura.rodas;keyExpanded13.add(viatura.id);keyDraw();
       };
