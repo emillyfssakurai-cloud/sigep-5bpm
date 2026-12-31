@@ -1228,7 +1228,7 @@ function chaves13Aplicar_(b,op,ctx){
   // A devolução exige somente o ID interno da retirada; horário confirmado pelo servidor.
   const em=chaves13Momento_(op,ctx);
   if(Date.parse(em)<Date.parse(p.retirada.em))throw Error('O horário da devolução é anterior ao da retirada. Confira o relógio do dispositivo.');
-  p.devolucao={em,confirmadaEm:ctx.now,ordem:b.revision+1,serviceId:ctx.serviceId,por:ctx.actor,...(porLocal?{porLocal}:{}),nome:chaves13Texto_(op.nomeDevolucao,120,op.v14===true),condicao:'Disponível',obs:''};
+  p.devolucao={em,confirmadaEm:ctx.now,ordem:b.revision+1,serviceId:ctx.serviceId,por:ctx.actor,...(porLocal?{porLocal}:{}),nome:chaves13Texto_(op.nomeDevolucao,120),condicao:'Disponível',obs:''};
   const v=byId(p.viaturaId);v.condicao='Disponível';result={id};
  }else if(tipo==='retificar'){
   const p=b.protocolos.find(x=>x.id===chaves13Id_(op.protocoloId));if(!p)throw Error('Protocolo não encontrado.');
